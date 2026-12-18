@@ -57,6 +57,23 @@ For flux-aligned gradient rows (`basis=0`), the conversion to R and Z uses
 psi when the poloidal field is reversed. Cylindrical rows (`basis=1`) use
 the original derivatives directly.
 
+## Orbit coverage
+
+Rank zero reports mesh coverage once per run. It counts active paths (at
+least two samples), idle ranks, incomplete endpoints, missing interior
+samples and nonfinite interpolation weights. Integration flags from
+`orbit.bp` are reported separately. Each diagnostic also reports how many
+NaN integration terms were zeroed and how many final values are nonfinite.
+
+The first BP step of each flux result includes `location_flags` in the same
+orbit order as `dF_orb`. A zero means all locations are usable. The bits
+are 1 for an unusable start, 2 for an unusable end, 4 for any unusable
+interior point and 8 for fewer than two samples. Missing triangles and
+nonfinite weights count as unusable. For endpoint df0, check bits 1, 2
+and 8. The report leaves flux values unchanged, including one-sided or
+zero results from missing endpoints. These flags describe mesh coverage,
+independently of integration failures or physical loss.
+
 ## Tests
 
 ```bash

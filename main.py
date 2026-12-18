@@ -14,6 +14,7 @@ from xgc_io import open_bp, mpi_io_available
 import orbit
 import grid
 import main_loop
+from orbit_coverage import report_locations
 
 size = comm.Get_size()
 rank = comm.Get_rank()
@@ -39,7 +40,7 @@ else:
   intpl_comm=MPI.COMM_SELF
 
 if rank==0: print('Reading orbit information...',flush=True)
-orbit.read(orbit_dir,plane_comm)
+bad_count=orbit.read(orbit_dir,plane_comm)
 # Select the MPI I/O path before any collective opens.
 adios2_mpi=mpi_io_available()
 if rank==0 and not adios2_mpi:
@@ -61,6 +62,10 @@ if use_gpu:
   grid.node_range_gpu(sml_tri_psi_weighting)
 else:
   grid.node_range(sml_tri_psi_weighting)
+# Plane groups replicate the same orbits. Report once in global orbit order.
+if plane_id==0:
+  location_flags=report_locations(plane_comm,orbit.steps_orb[orbit.iorb1-1:orbit.iorb2],
+                                  grid.itr_save,grid.p_save,bad_count)
 grid.ensure_node_range()
 #also determine the range of nodes needed for spatial derivative
 if diag_turbulence:
@@ -115,6 +120,11 @@ for idx in (1,5,6):
     output.write('nPphi',np.array(orbit.nPphi))
     output.write('nH',np.array(orbit.nH))
     output.write('nsteps',np.array(nsteps))
+  if rank==0:
+    shape=[len(location_flags)]
+    output.write('location_flags',location_flags,shape,[0],shape)
+  main_loop.nan_terms=0
+  nonfinite_outputs=0
   #main diagnosis starts here
   for iloop in range(nloops):
     nsteps_loop=istep2[iloop]-istep1[iloop]+1
@@ -182,6 +192,8 @@ for idx in (1,5,6):
       #end if use_gpu
       dF_orb=np.mean(dF_orb,axis=0)
       dF_orb=intpl_comm.allreduce(dF_orb,op=MPI.SUM)
+    if plane_id==0:
+      nonfinite_outputs+=np.count_nonzero(~np.isfinite(dF_orb))
     #write outputs
     iorb1_list=plane_comm.gather(orbit.iorb1,root=0)
     iorb2_list=plane_comm.gather(orbit.iorb2,root=0)
@@ -215,5 +227,11 @@ for idx in (1,5,6):
     if rank==0: print(source,'flux, iloop=',iloop,'finished in',(t_end-t_beg)/60.,'minutes',flush=True)
   #end for iloop
   if adios2_write: output.close()
+  # Each plane contributes its own terms, but the final flux is replicated.
+  zeroed=comm.reduce(main_loop.nan_terms,op=MPI.SUM,root=0)
+  nonfinite=comm.reduce(nonfinite_outputs,op=MPI.SUM,root=0)
+  if rank==0:
+    print(f'{source}: {zeroed} NaN integration terms replaced with zero, '
+          f'{nonfinite} nonfinite orbit/step outputs.',flush=True)
 comm.barrier()
 #end for idx

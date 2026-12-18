@@ -7,6 +7,7 @@ def read(orbit_dir,comm):
   fname=orbit_dir+'/orbit.bp'
   global nmu,nH,nPphi,nt,iorb1,iorb2,\
         steps_orb,dt_orb,mu_orb,R_orb,Z_orb,vp_orb
+  bad_count=None
   if rank==0:
     fid=open_bp(fname,'rra')
     nmu=fid.scalar('nmu')
@@ -20,6 +21,12 @@ def read(orbit_dir,comm):
     mu_orb[:]=fid.read('mu_orb')
     dt_orb[:]=fid.read('dt_orb')
     steps_orb[:]=fid.read('steps_orb')
+    if 'bad_orb' in fid.variables:
+      bad_count=np.count_nonzero(fid.read('bad_orb'))
+    elif 'num_bad3' in fid.variables:
+      bad_count=fid.scalar('num_bad3')
+    elif 'num_bad' in fid.variables:
+      bad_count=fid.scalar('num_bad')
     fid.close() 
   else:
     nmu,nPphi,nH,nt,mu_orb,dt_orb,steps_orb=[None]*7
@@ -42,6 +49,7 @@ def read(orbit_dir,comm):
   Z_orb[:,:]=fid.read('Z_orb',start=[iorb1-1,0],count=[mynorb,nt]) 
   vp_orb[:,:]=fid.read('vp_orb',start=[iorb1-1,0],count=[mynorb,nt]) 
   fid.close()
+  return bad_count  # Only needed by the reporting rank.
 
 def partition_orbit(norb,size):
     sum_steps=sum(steps_orb)

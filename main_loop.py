@@ -1,3 +1,5 @@
+nan_terms=0  # Rank-local count, reset for each diagnostic.
+
 def dF_in_out(iorb,nsteps_loop):
   import orbit,grid
   import numpy as np
@@ -60,6 +62,7 @@ def electric_rz(epsi,etheta,br,bz,bp_sign):
   return (epsi*bz+etheta*br)*scale,(-epsi*br+etheta*bz)*scale
 
 def dF_orb_main(iorb,nsteps_loop,idx,iphi1,iphi2):
+  global nan_terms
   import orbit,grid
   import numpy as np
   from math import floor
@@ -196,12 +199,15 @@ def dF_orb_main(iorb,nsteps_loop,idx,iphi1,iphi2):
       factor=0.5
     else:
       factor=1.0
-    df0g_orb[np.isnan(df0g_orb)]=0.
+    missing=np.isnan(df0g_orb)
+    nan_terms+=np.count_nonzero(missing)
+    df0g_orb[missing]=0.
     dF_orb[:,:]=dF_orb[:,:]+factor*df0g_orb[:,:]*(mi/np.pi/2)**1.5/1.6022E-19
   #end for it_orb
   return np.mean(dF_orb,axis=0)
 
 def dF_orb_main_gpu(iorb1,iorb2,nsteps_loop,idx):
+  global nan_terms
   import orbit,grid
   import numpy as np
   import cupy as cp
@@ -231,7 +237,7 @@ def dF_orb_main_gpu(iorb1,iorb2,nsteps_loop,idx):
     double* curlbr,double* curlbz,double* curlbphi,int* basis,double* Er,double* Ez,double* Ephi,
     double f0_smu_max,double f0_vp_max,double f0_dsmu,double f0_dvp,int f0_nvp,int f0_nmu,int min_node,\
     int max_node,double* df0g,double* dFdphi,double sml_dt,double* dt_orb,double* rz,int iorb1,\
-    int nphi,int nrho,double rhomax,double* dFdpara,bool use_ff,double bp_sign)
+    int nphi,int nrho,double rhomax,double* dFdpara,bool use_ff,double bp_sign,unsigned long long* nan_count)
   {
     int it_orb,istep,iorb,imu_orb,itr,node,imu_f0,ivp_f0,imu,ivp,inode,nnode,nvp,nmu;
     double p[3],tmp[2][2],r,z,vp,Br,Bz,Bphi,Bmag,tempi,mu_n,vp_n,rho,D,wmu[2],wvp[2],smu,factor;
@@ -389,6 +395,7 @@ def dF_orb_main_gpu(iorb1,iorb2,nsteps_loop,idx):
       factor=1.0;
     }
     if (isnan(df0g_orb)){
+      atomicAdd(nan_count,1ULL);
       df0g_orb=0;
     }
     dF_orb[iorb*nt*nsteps_loop+it_orb*nsteps_loop+istep]=factor*df0g_orb*pow(mi/atan(1.)/8,1.5)/1.6022E-19;
@@ -417,6 +424,7 @@ def dF_orb_main_gpu(iorb1,iorb2,nsteps_loop,idx):
     from parameters import rhomax
   else:
     rhomax=0.0
+  nan_count=cp.zeros(1,dtype=cp.uint64)
   nthreads_max=512
   nthreads=min(nthreads_max,orbit.nt)
   it0=0
@@ -427,9 +435,10 @@ def dF_orb_main_gpu(iorb1,iorb2,nsteps_loop,idx):
        nb_curl_nb_gpu,curlbr_gpu,curlbz_gpu,curlbphi_gpu,basis_gpu,Er_gpu,Ez_gpu,Ephi_gpu,\
        float(grid.f0_smu_max),float(grid.f0_vp_max),float(grid.f0_dsmu),float(grid.f0_dvp),\
        int(grid.f0_nvp),int(grid.f0_nmu),int(grid.min_node),int(grid.max_node),df0g_gpu,dFdphi_gpu,\
-       sml_dt,dt_orb_gpu,rz_gpu,int(iorb1),int(grid.nphi),int(nrho),float(rhomax),dFdpara_gpu,use_ff,float(grid.bp_sign) if idx==1 else 1.0))
+       sml_dt,dt_orb_gpu,rz_gpu,int(iorb1),int(grid.nphi),int(nrho),float(rhomax),dFdpara_gpu,use_ff,float(grid.bp_sign) if idx==1 else 1.0,nan_count))
     cp.cuda.Stream.null.synchronize()
     it0=it0+nthreads_max
+  nan_terms+=int(nan_count.item())
   dF_orb=cp.asnumpy(dF_orb_gpu).reshape((mynorb,orbit.nt,nsteps_loop),order='C')
   del mu_orb_gpu,R_orb_gpu,Z_orb_gpu,vp_orb_gpu,itr_gpu,p_gpu,steps_orb_gpu,dt_orb_gpu,dF_orb_gpu
   return np.sum(dF_orb,axis=1)
