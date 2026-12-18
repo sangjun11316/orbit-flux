@@ -190,13 +190,15 @@ def grid_deriv_init(xgc_dir):
   return
   
 def additional_Bfield(xgc,xgc_dir,Nr,Nz,itask1,itask2,comm,summation):
-  global basis,nb_curl_nb,curlbr,curlbz,curlbphi
+  from runtime import gradient_bp_sign
+  global basis,nb_curl_nb,curlbr,curlbz,curlbphi,bp_sign
   fname=xgc_dir+'/xgc.grad_rz.bp'
   fid=open_bp(fname,'rra')
   basis=np.asarray(fid.read('basis'),dtype=np.int32).reshape(-1)
   if basis.shape!=(nnode,) or not np.isin(basis,[0,1]).all():
     raise ValueError('XGC gradient basis does not match the mesh')
   fid.close()
+  bp_sign=gradient_bp_sign(xgc_dir,basis)
 
   fname=xgc_dir+'/xgc.f0.mesh.bp'
   fid=open_bp(fname,'rra')
@@ -490,7 +492,8 @@ def Eturb(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
       if basis[i]==1:
         Ephi[:,i,:,:]=(Ephi[:,i,:,:]*Bmag-Er[:,i,:,:]*Br-Ez[:,i,:,:]*Bz)/Bphi
       else:
-        Ephi[:,i,:,:]=(Ephi[:,i,:,:]*Bmag-Ez[:,i,:,:]*Bpol)/Bphi
+        # B dot e_theta is signed even though Bpol is a magnitude.
+        Ephi[:,i,:,:]=(Ephi[:,i,:,:]*Bmag-Ez[:,i,:,:]*bp_sign*Bpol)/Bphi
 
   if (xgc=='xgc1')and(not use_ff):
     rz_arr=np.zeros((1,max_node-min_node+1,1))
@@ -589,7 +592,7 @@ def Eturb_gpu(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
     extern "C" __global__
     void ff_interp(double* Er,double* Ez,double* Ephi,double* Er_tmp,double* Ez_tmp,double* Ephi_tmp,\
           int min_node,int max_node,int nnode,int* ff_hdp_nd,double* ff_hdp_p,double* ff_hdp_dx,\
-          int nphi,double* B,int* basis)
+          int nphi,double* B,int* basis,double bp_sign)
     {
       int inode,iphi,iphip1,iphim1,node_l,node_r;
       double p_l[3],p_r[3],dl_l,dl_r,dl_tot,Er_l,Er_r,Ez_l,Ez_r,Ephi_l,Ephi_r,Epara,Br,Bz,Bphi,Bmag,Bpol;
@@ -633,7 +636,7 @@ def Eturb_gpu(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
       if (basis[inode]==1){
         Ephi[iphi*nnode+inode]=(Epara*Bmag-Er[iphi*nnode+inode]*Br-Ez[iphi*nnode+inode]*Bz)/Bphi;
       }else{
-        Ephi[iphi*nnode+inode]=(Epara*Bmag-Ez[iphi*nnode+inode]*Bpol)/Bphi;
+        Ephi[iphi*nnode+inode]=(Epara*Bmag-Ez[iphi*nnode+inode]*bp_sign*Bpol)/Bphi;
       }
     }
     ''','ff_interp')
@@ -718,7 +721,7 @@ def Eturb_gpu(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
         Ephi_tmp_gpu=cp.copy(Ephi_gpu)
         ff_interp_kernel((max_node-min_node+1,),(nphi,),(Er_gpu,Ez_gpu,Ephi_gpu,Er_tmp_gpu,Ez_tmp_gpu,\
              Ephi_tmp_gpu,min_node,max_node,nnode,ff_hdp_nd_gpu,ff_hdp_p_gpu,ff_hdp_dx_gpu,\
-             int(nphi),B_gpu,basis_gpu))
+             int(nphi),B_gpu,basis_gpu,float(bp_sign)))
       if (xgc=='xgc1')and(not use_ff):
         tor_deriv_kernel((max_node-min_node+1,),(nphi,),(dpot_turb_gpu,Ephi_gpu,float(dphi),min_node,max_node,\
                           nnode,r_gpu,int(nphi)))

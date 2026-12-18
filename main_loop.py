@@ -54,6 +54,11 @@ def dF_in_out(iorb,nsteps_loop):
   #end for it_orb
   return np.mean(dF_orb,axis=0)
 
+def electric_rz(epsi,etheta,br,bz,bp_sign):
+  """Convert XGC unit-vector components without reversing the physical B."""
+  scale=bp_sign/(br*br+bz*bz)**0.5
+  return (epsi*bz+etheta*br)*scale,(-epsi*br+etheta*bz)*scale
+
 def dF_orb_main(iorb,nsteps_loop,idx,iphi1,iphi2):
   import orbit,grid
   import numpy as np
@@ -123,18 +128,12 @@ def dF_orb_main(iorb,nsteps_loop,idx,iphi1,iphi2):
             wrho[0]=1.0
             wrho[1]=0.0
           E[:,2,:]=wrho[0]*grid.Ephi[iphi1:iphi2+1,node-1,:,irho0]+wrho[1]*grid.Ephi[iphi1:iphi2+1,node-1,:,irho1]
+          e0=wrho[0]*grid.Er[iphi1:iphi2+1,node-1,:,irho0]+wrho[1]*grid.Er[iphi1:iphi2+1,node-1,:,irho1]
+          e1=wrho[0]*grid.Ez[iphi1:iphi2+1,node-1,:,irho0]+wrho[1]*grid.Ez[iphi1:iphi2+1,node-1,:,irho1]
           if grid.basis[node-1]==1:
-            E[:,0,:]=wrho[0]*grid.Er[iphi1:iphi2+1:,node-1,:,irho0]+wrho[1]*grid.Er[iphi1:iphi2+1,node-1,:,irho1]
-            E[:,1,:]=wrho[0]*grid.Ez[iphi1:iphi2+1:,node-1,:,irho0]+wrho[1]*grid.Ez[iphi1:iphi2+1,node-1,:,irho1]
+            E[:,0,:],E[:,1,:]=e0,e1
           else:
-            E[:,0,:]=wrho[0]*(grid.Er[iphi1:iphi2+1,node-1,:,irho0]*Bz\
-                             +grid.Ez[iphi1:iphi2+1,node-1,:,irho0]*Br)/np.sqrt(Br**2+Bz**2)\
-                    +wrho[1]*(grid.Er[iphi1:iphi2+1,node-1,:,irho1]*Bz\
-                             +grid.Ez[iphi1:iphi2+1,node-1,:,irho1]*Br)/np.sqrt(Br**2+Bz**2)
-            E[:,1,:]=wrho[0]*(-grid.Er[iphi1:iphi2+1,node-1,:,irho0]*Br\
-                             +grid.Ez[iphi1:iphi2+1,node-1,:,irho0]*Bz)/np.sqrt(Br**2+Bz**2)\
-                    +wrho[1]*(-grid.Er[iphi1:iphi2+1,node-1,:,irho1]*Br\
-                             +grid.Ez[iphi1:iphi2+1,node-1,:,irho1]*Bz)/np.sqrt(Br**2+Bz**2)
+            E[:,0,:],E[:,1,:]=electric_rz(e0,e1,Br,Bz,grid.bp_sign)
 
           dxdt[:,0,:]=dxdt[:,0,:]+p[i]*D*(Bz*E[:,2,:]-Bphi*E[:,1,:])/B**2
           dxdt[:,1,:]=dxdt[:,1,:]+p[i]*D*(Bphi*E[:,0,:]-Br*E[:,2,:])/B**2
@@ -232,7 +231,7 @@ def dF_orb_main_gpu(iorb1,iorb2,nsteps_loop,idx):
     double* curlbr,double* curlbz,double* curlbphi,int* basis,double* Er,double* Ez,double* Ephi,
     double f0_smu_max,double f0_vp_max,double f0_dsmu,double f0_dvp,int f0_nvp,int f0_nmu,int min_node,\
     int max_node,double* df0g,double* dFdphi,double sml_dt,double* dt_orb,double* rz,int iorb1,\
-    int nphi,int nrho,double rhomax,double* dFdpara,bool use_ff)
+    int nphi,int nrho,double rhomax,double* dFdpara,bool use_ff,double bp_sign)
   {
     int it_orb,istep,iorb,imu_orb,itr,node,imu_f0,ivp_f0,imu,ivp,inode,nnode,nvp,nmu;
     double p[3],tmp[2][2],r,z,vp,Br,Bz,Bphi,Bmag,tempi,mu_n,vp_n,rho,D,wmu[2],wvp[2],smu,factor;
@@ -311,9 +310,9 @@ def dF_orb_main_gpu(iorb1,iorb2,nsteps_loop,idx):
             E[0]=e0;
             E[1]=e1;
           }else{
-            const double bpol=sqrt(Br*Br+Bz*Bz);
-            E[0]=(e0*Bz+e1*Br)/bpol;
-            E[1]=(-e0*Br+e1*Bz)/bpol;
+            const double scale=bp_sign/sqrt(Br*Br+Bz*Bz);
+            E[0]=(e0*Bz+e1*Br)*scale;
+            E[1]=(-e0*Br+e1*Bz)*scale;
           }
         dxdt[0]=dxdt[0]+p[k]*D*(Bz*E[2]-Bphi*E[1])/(Bmag*Bmag);
         dxdt[1]=dxdt[1]+p[k]*D*(Bphi*E[0]-Br*E[2])/(Bmag*Bmag);
@@ -428,7 +427,7 @@ def dF_orb_main_gpu(iorb1,iorb2,nsteps_loop,idx):
        nb_curl_nb_gpu,curlbr_gpu,curlbz_gpu,curlbphi_gpu,basis_gpu,Er_gpu,Ez_gpu,Ephi_gpu,\
        float(grid.f0_smu_max),float(grid.f0_vp_max),float(grid.f0_dsmu),float(grid.f0_dvp),\
        int(grid.f0_nvp),int(grid.f0_nmu),int(grid.min_node),int(grid.max_node),df0g_gpu,dFdphi_gpu,\
-       sml_dt,dt_orb_gpu,rz_gpu,int(iorb1),int(grid.nphi),int(nrho),float(rhomax),dFdpara_gpu,use_ff))
+       sml_dt,dt_orb_gpu,rz_gpu,int(iorb1),int(grid.nphi),int(nrho),float(rhomax),dFdpara_gpu,use_ff,float(grid.bp_sign) if idx==1 else 1.0))
     cp.cuda.Stream.null.synchronize()
     it0=it0+nthreads_max
   dF_orb=cp.asnumpy(dF_orb_gpu).reshape((mynorb,orbit.nt,nsteps_loop),order='C')

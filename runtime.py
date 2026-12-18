@@ -41,6 +41,17 @@ def read_units(directory, mi=None, qi=None, dt=None):
     return float(mi),float(qi),float(dt)
 
 
+def gradient_bp_sign(directory, basis):
+    """Orient the B-derived frame to match XGC's grad(psi) and CCW tangent."""
+    if not np.any(basis == 0):
+        return 1.0  # Cylindrical gradients need no basis transformation.
+    with open_bp(Path(directory)/"xgc.equil.bp") as reader:
+        sign = reader.scalar("bp_sign")
+        if sign not in (-1, 1):
+            raise ValueError(f"{reader.path}: bp_sign must be -1 or +1 for psi/theta gradients")
+    return float(sign)
+
+
 def select_gpu(comm, mode="auto"):
     """Select a usable GPU consistently across MPI ranks."""
     from mpi4py import MPI

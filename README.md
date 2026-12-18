@@ -52,6 +52,11 @@ Validate df0 against the corresponding XGC f2d/f3d magnetic-drift flux
 using the reported flux-surface averaging method and the flux convention
 in the XGC output. Check the turbulent contribution separately.
 
+For flux-aligned gradient rows (`basis=0`), the conversion to R and Z uses
+`bp_sign` from `xgc.equil.bp`. This preserves XGC's direction of increasing
+psi when the poloidal field is reversed. Cylindrical rows (`basis=1`) use
+the original derivatives directly.
+
 ## Tests
 
 ```bash

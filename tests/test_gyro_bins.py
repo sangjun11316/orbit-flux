@@ -23,7 +23,7 @@ class GyroBinTests(unittest.TestCase):
                             (3, 3, 3, 3, 2)).copy()
         e = np.broadcast_to([[2., 6., 3.], [4., 4., 4.]], (3, 3, 2, 3)).copy()
         zero = np.zeros(3)
-        mesh = dict(nphi=3, nwedge=1, min_node=1, max_node=3, f0_nvp=1, f0_nmu=2,
+        mesh = dict(bp_sign=-1., nphi=3, nwedge=1, min_node=1, max_node=3, f0_nvp=1, f0_nmu=2,
                     f0_smu_max=2., f0_vp_max=1., f0_dsmu=1., f0_dvp=1.,
                     nd=np.array([[1], [2], [3]]), rz=np.array([[1., 0.], [2., 0.], [1., 1.]]),
                     B=np.tile([[0.], [.6], [.8]], (1, 3)), tempi=np.full(3, 1./1.6022e-19),
