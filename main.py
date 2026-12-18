@@ -49,7 +49,7 @@ if rank==0 and not adios2_mpi:
 
 #determine the range of nodes needed
 if rank==0: print('Reading grid information...',flush=True)
-grid.read(xgc,use_ff,xgc_dir,Nr,Nz)
+grid.read(xgc,use_ff and diag_turbulence,xgc_dir,Nr,Nz)
 if diag_turbulence:
   if rank==0: print('Reading additional information for turbulence flux diagnostic...',flush=True)
   itask1,itask2=orbit.simple_partition(comm,3,size)

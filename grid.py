@@ -3,6 +3,7 @@ import numpy as np
 from math import floor
 from scipy.interpolate import griddata
 from mesh_search import read_mesh_search
+from field_following import read_projection
 
 def read(xgc,use_ff,xgc_dir,Nr,Nz):
   global rz,guess_xtable,guess_count,guess_list,mapping,\
@@ -11,18 +12,13 @@ def read(xgc,use_ff,xgc_dir,Nr,Nz):
   fname=xgc_dir+'/xgc.mesh.bp'
   fid=open_bp(fname,'rra')
   rz=fid.read('rz')
-  if (xgc=='xgc1')and(use_ff):
-    global ff_1dp_tr,ff_1dp_p,ff_1dp_dx
-    ff_1dp_tr=fid.read('ff_1dp_tr')
-    ff_1dp_p=fid.read('ff_1dp_p')
-    ff_1dp_dx=fid.read('one_per_dx')
-    global ff_hdp_tr,ff_hdp_p,ff_hdp_dx
-    ff_hdp_tr=fid.read('ff_hdp_tr')
-    ff_hdp_p=fid.read('ff_hdp_p')
-    ff_hdp_dx=fid.read('half_per_dx')
   psi_rz=fid.read('psi')
   nnode=np.size(psi_rz)
   guess_min,inv_guess_d,guess_xtable,guess_count,guess_list,mapping,nd=read_mesh_search(fid)
+  if xgc=='xgc1' and use_ff:
+    global ff_1dp_nd,ff_1dp_p,ff_1dp_dx,ff_hdp_nd,ff_hdp_p,ff_hdp_dx
+    ff_1dp_nd,ff_1dp_p,ff_1dp_dx=read_projection(xgc_dir,fid,'1dp',nd,nnode)
+    ff_hdp_nd,ff_hdp_p,ff_hdp_dx=read_projection(xgc_dir,fid,'hdp',nd,nnode)
   fid.close()
 
   fname=xgc_dir+'/xgc.equil.bp'
@@ -53,14 +49,6 @@ def read(xgc,use_ff,xgc_dir,Nr,Nz):
   f0_nvp=fid.scalar('f0_nvp')
   f0_nmu=fid.scalar('f0_nmu')
   fid.close()
-  if (xgc=='xgc1')and(use_ff):
-    ff_1dp_tr=np.transpose(ff_1dp_tr)
-    ff_1dp_p=np.transpose(ff_1dp_p)
-    ff_1dp_dx=np.transpose(ff_1dp_dx)
-    ff_hdp_tr=np.transpose(ff_hdp_tr)
-    ff_hdp_p=np.transpose(ff_hdp_p)
-    ff_hdp_dx=np.transpose(ff_hdp_dx)
-
   rmesh=rz[:,0]
   zmesh=rz[:,1]
   rlin=np.linspace(min(rmesh),max(rmesh),Nr)
@@ -429,9 +417,9 @@ def Eturb(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
         sgn=+1
       else:
         sgn=-1
-      itr_l=ff_1dp_tr[i,0]
-      itr_r=ff_1dp_tr[i,1]
-      if (itr_l<0)or(itr_r<0): continue
+      nodes_l=ff_1dp_nd[:,i,0]
+      nodes_r=ff_1dp_nd[:,i,1]
+      if nodes_l[0]<=0 or nodes_r[0]<=0: continue
       p_l=ff_1dp_p[:,i,0]
       p_r=ff_1dp_p[:,i,1]
       dl_l=ff_1dp_dx[i,0]
@@ -443,8 +431,8 @@ def Eturb(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
       pot_m[:,:,0]=dpot_turb[:,i,:]
       if nrho>0: pot_m[:,:,1:nrho+1]=dpot_turb_rho[:,i,:,:]
       for k in range(3):
-        node_l=nd[k,itr_l-1]
-        node_r=nd[k,itr_r-1]
+        node_l=nodes_l[k]
+        node_r=nodes_r[k]
         pot_l[:,:,0]=pot_l[:,:,0]+p_l[k]*dpot_turb[:,node_l-1,:]
         if nrho>0: pot_l[:,:,1:nrho+1]=pot_l[:,:,1:nrho+1]+p_l[k]*dpot_turb_rho[:,node_l-1,:,:]
         pot_r[:,:,0]=pot_r[:,:,0]+p_r[k]*dpot_turb[:,node_r-1,:]
@@ -464,17 +452,17 @@ def Eturb(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
     Ez_r=np.zeros((nphi,nnode,nsteps,nrho+1),dtype=float)
     Ephi_r=np.zeros((nphi,nnode,nsteps,nrho+1),dtype=float)
     for i in range(min_node-1,max_node):
-      itr_l=ff_hdp_tr[i,0]
-      itr_r=ff_hdp_tr[i,1]
-      if (itr_l<0)or(itr_r<0): continue
+      nodes_l=ff_hdp_nd[:,i,0]
+      nodes_r=ff_hdp_nd[:,i,1]
+      if nodes_l[0]<=0 or nodes_r[0]<=0: continue
       p_l=ff_hdp_p[:,i,0]
       p_r=ff_hdp_p[:,i,1]
       dl_l=ff_hdp_dx[i,0]
       dl_r=ff_hdp_dx[i,1]
       dl_tot=dl_l+dl_r
       for k in range(3):
-        node_l=nd[k,itr_l-1]
-        node_r=nd[k,itr_r-1]
+        node_l=nodes_l[k]
+        node_r=nodes_r[k]
         Er_l[:,i,:,:]=Er_l[:,i,:,:]+p_l[k]*Er[:,node_l-1,:,:]*dl_r/dl_tot
         Er_r[:,i,:,:]=Er_r[:,i,:,:]+p_r[k]*Er[:,node_r-1,:,:]*dl_l/dl_tot
         Ez_l[:,i,:,:]=Ez_l[:,i,:,:]+p_l[k]*Ez[:,node_l-1,:,:]*dl_r/dl_tot
@@ -557,9 +545,9 @@ def Eturb_gpu(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
     ff_deriv_kernel=cp.RawKernel(r'''
     extern "C" __global__
     void ff_deriv(double* dpot_turb,double* Ephi,int min_node,int max_node,int nnode,\
-         double* B,int* nd,int* ff_1dp_tr,double* ff_1dp_p,double* ff_1dp_dx,int nphi,int num_tri)
+         double* B,int* ff_1dp_nd,double* ff_1dp_p,double* ff_1dp_dx,int nphi)
     {
-      int inode,iphi,iphip1,iphim1,sgn,itr_l,itr_r,node_l,node_r;
+      int inode,iphi,iphip1,iphim1,sgn,node_l,node_r;
       double Bphi,p_l[3],p_r[3],dl_l,dl_r,dl_tot,pot_l,pot_r,pot_m;
       inode=blockIdx.x+min_node-1;
       iphi=threadIdx.x;
@@ -574,8 +562,7 @@ def Eturb_gpu(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
       }else{
         sgn=-1;
       }
-      itr_l=ff_1dp_tr[inode*2+0];itr_r=ff_1dp_tr[inode*2+1];
-      if ((itr_l<0)||(itr_r<0)) return;
+      if (ff_1dp_nd[inode*2]<=0 || ff_1dp_nd[inode*2+1]<=0) return;
       p_l[0]=ff_1dp_p[0*nnode*2+inode*2+0];p_r[0]=ff_1dp_p[0*nnode*2+inode*2+1];
       p_l[1]=ff_1dp_p[1*nnode*2+inode*2+0];p_r[1]=ff_1dp_p[1*nnode*2+inode*2+1];
       p_l[2]=ff_1dp_p[2*nnode*2+inode*2+0];p_r[2]=ff_1dp_p[2*nnode*2+inode*2+1];
@@ -584,8 +571,8 @@ def Eturb_gpu(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
       pot_m=dpot_turb[iphi*nnode+inode];
       pot_l=0.0;pot_r=0.0;
       for (int k=0;k<3;k++){
-        node_l=nd[k*num_tri+itr_l-1];
-        node_r=nd[k*num_tri+itr_r-1];
+        node_l=ff_1dp_nd[k*nnode*2+inode*2];
+        node_r=ff_1dp_nd[k*nnode*2+inode*2+1];
         pot_l=pot_l+p_l[k]*dpot_turb[iphim1*nnode+node_l-1];
         pot_r=pot_r+p_r[k]*dpot_turb[iphip1*nnode+node_r-1];
       }
@@ -597,10 +584,10 @@ def Eturb_gpu(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
     ff_interp_kernel=cp.RawKernel(r'''
     extern "C" __global__
     void ff_interp(double* Er,double* Ez,double* Ephi,double* Er_tmp,double* Ez_tmp,double* Ephi_tmp,\
-          int min_node,int max_node,int nnode,int* nd,int* ff_hdp_tr,double* ff_hdp_p,double* ff_hdp_dx,\
-          int nphi,int num_tri,double* B,int* basis)
+          int min_node,int max_node,int nnode,int* ff_hdp_nd,double* ff_hdp_p,double* ff_hdp_dx,\
+          int nphi,double* B,int* basis)
     {
-      int inode,iphi,iphip1,iphim1,itr_l,itr_r,node_l,node_r;
+      int inode,iphi,iphip1,iphim1,node_l,node_r;
       double p_l[3],p_r[3],dl_l,dl_r,dl_tot,Er_l,Er_r,Ez_l,Ez_r,Ephi_l,Ephi_r,Epara,Br,Bz,Bphi,Bmag,Bpol;
       inode=blockIdx.x+min_node-1;
       iphi=threadIdx.x;
@@ -612,8 +599,7 @@ def Eturb_gpu(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
       iphim1=iphi-1;
       if (iphip1>=nphi) iphip1=iphip1-nphi;
       if (iphim1<0) iphim1=iphim1+nphi;
-      itr_l=ff_hdp_tr[inode*2+0];itr_r=ff_hdp_tr[inode*2+1];
-      if ((itr_l<0)||(itr_r<0)) return;
+      if (ff_hdp_nd[inode*2]<=0 || ff_hdp_nd[inode*2+1]<=0) return;
       p_l[0]=ff_hdp_p[0*nnode*2+inode*2+0];p_r[0]=ff_hdp_p[0*nnode*2+inode*2+1];
       p_l[1]=ff_hdp_p[1*nnode*2+inode*2+0];p_r[1]=ff_hdp_p[1*nnode*2+inode*2+1];
       p_l[2]=ff_hdp_p[2*nnode*2+inode*2+0];p_r[2]=ff_hdp_p[2*nnode*2+inode*2+1];
@@ -623,8 +609,8 @@ def Eturb_gpu(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
       Ez_l=0.;Ez_r=0.;
       Ephi_l=0.;Ephi_r=0.;
       for (int k=0;k<3;k++){
-        node_l=nd[k*num_tri+itr_l-1];
-        node_r=nd[k*num_tri+itr_r-1];
+        node_l=ff_hdp_nd[k*nnode*2+inode*2];
+        node_r=ff_hdp_nd[k*nnode*2+inode*2+1];
         Er_l=Er_l+p_l[k]*Er_tmp[iphim1*nnode+node_l-1];
         Er_r=Er_r+p_r[k]*Er_tmp[iphip1*nnode+node_r-1];
         Ez_l=Ez_l+p_l[k]*Ez_tmp[iphim1*nnode+node_l-1];
@@ -694,14 +680,12 @@ def Eturb_gpu(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
   basis_gpu=cp.array(basis,dtype=cp.int32)
   if (xgc=='xgc1')and(use_ff):
     B_gpu=cp.array(B,dtype=cp.float64).ravel(order='F')
-    nd_gpu=cp.array(nd,dtype=cp.int32).ravel(order='C')
-    ff_1dp_tr_gpu=cp.array(ff_1dp_tr,dtype=cp.int32).ravel(order='C')
+    ff_1dp_nd_gpu=cp.array(ff_1dp_nd,dtype=cp.int32).ravel(order='C')
     ff_1dp_p_gpu=cp.array(ff_1dp_p,dtype=cp.float64).ravel(order='C')
     ff_1dp_dx_gpu=cp.array(ff_1dp_dx,dtype=cp.float64).ravel(order='C')
-    ff_hdp_tr_gpu=cp.array(ff_hdp_tr,dtype=cp.int32).ravel(order='C')
+    ff_hdp_nd_gpu=cp.array(ff_hdp_nd,dtype=cp.int32).ravel(order='C')
     ff_hdp_p_gpu=cp.array(ff_hdp_p,dtype=cp.float64).ravel(order='C')
     ff_hdp_dx_gpu=cp.array(ff_hdp_dx,dtype=cp.float64).ravel(order='C')
-    num_tri=np.shape(nd)[1]
   if (xgc=='xgc1')and(not use_ff):
     dphi=2*np.pi/float(nphi*nwedge)
     r_gpu=cp.array(rz[:,0],dtype=cp.float64)
@@ -719,13 +703,13 @@ def Eturb_gpu(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
             grad_psitheta,psi_only,basis_gpu))
       if (xgc=='xgc1')and(use_ff):
         ff_deriv_kernel((max_node-min_node+1,),(nphi,),(dpot_turb_gpu,Ephi_gpu,min_node,max_node,\
-             nnode,B_gpu,nd_gpu,ff_1dp_tr_gpu,ff_1dp_p_gpu,ff_1dp_dx_gpu,int(nphi),int(num_tri)))
+             nnode,B_gpu,ff_1dp_nd_gpu,ff_1dp_p_gpu,ff_1dp_dx_gpu,int(nphi)))
         Er_tmp_gpu=cp.copy(Er_gpu)
         Ez_tmp_gpu=cp.copy(Ez_gpu)
         Ephi_tmp_gpu=cp.copy(Ephi_gpu)
         ff_interp_kernel((max_node-min_node+1,),(nphi,),(Er_gpu,Ez_gpu,Ephi_gpu,Er_tmp_gpu,Ez_tmp_gpu,\
-             Ephi_tmp_gpu,min_node,max_node,nnode,nd_gpu,ff_hdp_tr_gpu,ff_hdp_p_gpu,ff_hdp_dx_gpu,\
-             int(nphi),int(num_tri),B_gpu,basis_gpu))
+             Ephi_tmp_gpu,min_node,max_node,nnode,ff_hdp_nd_gpu,ff_hdp_p_gpu,ff_hdp_dx_gpu,\
+             int(nphi),B_gpu,basis_gpu))
       if (xgc=='xgc1')and(not use_ff):
         tor_deriv_kernel((max_node-min_node+1,),(nphi,),(dpot_turb_gpu,Ephi_gpu,float(dphi),min_node,max_node,\
                           nnode,r_gpu,int(nphi)))
@@ -741,7 +725,7 @@ def Eturb_gpu(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
 
   del Er_gpu,Ez_gpu,nelement_r_gpu,nelement_z_gpu,value_r_gpu,value_z_gpu,basis_gpu
   if xgc=='xgc1': del Ephi_gpu
-  if (xgc=='xgc1')and(use_ff): del B_gpu,nd_gpu,ff_1dp_tr_gpu,ff_1dp_p_gpu,ff_1dp_dx_gpu
+  if (xgc=='xgc1')and(use_ff): del B_gpu,ff_1dp_nd_gpu,ff_1dp_p_gpu,ff_1dp_dx_gpu,ff_hdp_nd_gpu,ff_hdp_p_gpu,ff_hdp_dx_gpu
   mempool = cp.get_default_memory_pool()
   pinned_mempool = cp.get_default_pinned_memory_pool()
   mempool.free_all_blocks()
@@ -878,9 +862,9 @@ def gradParF_ff(node,imu,ivp,nsteps,wmu,wvp,iphi1,iphi2):
     sgn=+1
   else:
     sgn=-1
-  itr_l=ff_1dp_tr[node-1,0]
-  itr_r=ff_1dp_tr[node-1,1]
-  if (itr_l<0)or(itr_r<0): return
+  nodes_l=ff_1dp_nd[:,node-1,0]
+  nodes_r=ff_1dp_nd[:,node-1,1]
+  if nodes_l[0]<=0 or nodes_r[0]<=0: return gradParF
   p_l=ff_1dp_p[:,node-1,0]
   p_r=ff_1dp_p[:,node-1,1]
   dl_l=ff_1dp_dx[node-1,0]
@@ -891,8 +875,8 @@ def gradParF_ff(node,imu,ivp,nsteps,wmu,wvp,iphi1,iphi2):
   F_m=np.zeros((2,2,mynphi2,nsteps),dtype=float)
   F_m[:,:,:,:]=df0g[ivp:ivp+2,node-min_node,imu:imu+2,:,:]
   for k in range(3):
-    node_l=nd[k,itr_l-1]
-    node_r=nd[k,itr_r-1]
+    node_l=nodes_l[k]
+    node_r=nodes_r[k]
     if node_l<min_node:
       F_l[:,:,:,:]=F_l[:,:,:,:]+p_l[k]*df0g_low[ivp:ivp+2,node_l-min_node_ff,imu:imu+2,:,:]
     elif node_l>max_node:
@@ -927,11 +911,11 @@ def gradParF_ff_gpu(B_gpu,df0g_gpu,iphi,nsteps):
   F_ff_deriv_kernel=cp.RawKernel(r'''
   extern "C" __global__
   void F_ff_deriv(double* df0g,double* df0g_r,double* df0g_r_low,double* df0g_r_high,double* df0g_l,\
-       double* df0g_l_low,double* df0g_l_high,double* gradParF,int* nd,int* ff_1dp_tr,double* ff_1dp_p,\
-       double* ff_1dp_dx,int num_tri,int nnode,int min_node,int min_node_ff,int max_node,int max_node_ff,\
+       double* df0g_l_low,double* df0g_l_high,double* gradParF,int* ff_1dp_nd,double* ff_1dp_p,\
+       double* ff_1dp_dx,int nnode,int min_node,int min_node_ff,int max_node,int max_node_ff,\
        double* B,int nmu,int nsteps)
   {
-    int inode,inode_l,inode_r,ivp,istep,imu,sgn,itr_l,itr_r,node_l,node_r,n_node,n_node_low,n_node_high;
+    int inode,inode_l,inode_r,ivp,istep,imu,sgn,node_l,node_r,n_node,n_node_low,n_node_high;
     ivp=threadIdx.x;
     double value_m,value_l,value_r,p_l[3],p_r[3],dl_l,dl_r,dl_tot;
     inode=blockIdx.x+min_node-1;
@@ -944,8 +928,7 @@ def gradParF_ff_gpu(B_gpu,df0g_gpu,iphi,nsteps):
     }else{
       sgn=-1;
     }
-    itr_l=ff_1dp_tr[inode*2+0];itr_r=ff_1dp_tr[inode*2+1];
-    if ((itr_l<0)||(itr_r<0)) return;
+    if (ff_1dp_nd[inode*2]<=0 || ff_1dp_nd[inode*2+1]<=0) return;
     p_l[0]=ff_1dp_p[0*nnode*2+inode*2+0];p_r[0]=ff_1dp_p[0*nnode*2+inode*2+1];
     p_l[1]=ff_1dp_p[1*nnode*2+inode*2+0];p_r[1]=ff_1dp_p[1*nnode*2+inode*2+1];
     p_l[2]=ff_1dp_p[2*nnode*2+inode*2+0];p_r[2]=ff_1dp_p[2*nnode*2+inode*2+1];
@@ -957,8 +940,8 @@ def gradParF_ff_gpu(B_gpu,df0g_gpu,iphi,nsteps):
         value_l=0.;
         value_r=0.;
         for (int k=0;k<3;k++){
-          node_l=nd[k*num_tri+itr_l-1];
-          node_r=nd[k*num_tri+itr_r-1];
+          node_l=ff_1dp_nd[k*nnode*2+inode*2];
+          node_r=ff_1dp_nd[k*nnode*2+inode*2+1];
           if (node_l<min_node){
             inode_l=node_l-min_node_ff;
             value_l=value_l+p_l[k]*df0g_l_low[ivp*n_node_low*nmu*nsteps+inode_l*nmu*nsteps+imu*nsteps+istep];
@@ -988,11 +971,9 @@ def gradParF_ff_gpu(B_gpu,df0g_gpu,iphi,nsteps):
     }//end for imu
   }
   ''','F_ff_deriv')
-  nd_gpu=cp.array(nd,dtype=cp.int32).ravel(order='C')
-  ff_1dp_tr_gpu=cp.array(ff_1dp_tr,dtype=cp.int32).ravel(order='C')
+  ff_1dp_nd_gpu=cp.array(ff_1dp_nd,dtype=cp.int32).ravel(order='C')
   ff_1dp_p_gpu=cp.array(ff_1dp_p,dtype=cp.float64).ravel(order='C')
   ff_1dp_dx_gpu=cp.array(ff_1dp_dx,dtype=cp.float64).ravel(order='C')
-  num_tri=np.shape(nd)[1]
   gradParF_gpu=cp.zeros((nvp*(max_node-min_node+1)*nmu*nsteps,),dtype=cp.float64)
   iphip1=(iphi+1)%nphi
   iphim1=(iphi-1)%nphi
@@ -1011,9 +992,9 @@ def gradParF_ff_gpu(B_gpu,df0g_gpu,iphi,nsteps):
     df0g_r_high_gpu=cp.zeros((1,),dtype=cp.float64)
     df0g_l_high_gpu=cp.zeros((1,),dtype=cp.float64)
   F_ff_deriv_kernel((max_node-min_node+1,),(2*f0_nvp+1,),(df0g_gpu,df0g_r_gpu,df0g_r_low_gpu,df0g_r_high_gpu,\
-      df0g_l_gpu,df0g_l_low_gpu,df0g_l_high_gpu,gradParF_gpu,nd_gpu,ff_1dp_tr_gpu,ff_1dp_p_gpu,ff_1dp_dx_gpu,\
-      int(num_tri),nnode,min_node,min_node_ff,max_node,max_node_ff,B_gpu,int(nmu),nsteps))
-  del nd_gpu,ff_1dp_tr_gpu,ff_1dp_p_gpu,ff_1dp_dx_gpu,df0g_r_gpu,df0g_l_gpu,df0g_r_low_gpu,df0g_l_low_gpu,\
+      df0g_l_gpu,df0g_l_low_gpu,df0g_l_high_gpu,gradParF_gpu,ff_1dp_nd_gpu,ff_1dp_p_gpu,ff_1dp_dx_gpu,\
+      nnode,min_node,min_node_ff,max_node,max_node_ff,B_gpu,int(nmu),nsteps))
+  del ff_1dp_nd_gpu,ff_1dp_p_gpu,ff_1dp_dx_gpu,df0g_r_gpu,df0g_l_gpu,df0g_r_low_gpu,df0g_l_low_gpu,\
       df0g_r_high_gpu,df0g_l_high_gpu
   return gradParF_gpu
 
@@ -1219,8 +1200,8 @@ def deriv_node_range(xgc,use_ff):
   deriv_max_node=0
   if (xgc=='xgc1')and(use_ff):
     global min_node_ff,max_node_ff
-    min_node_ff=nnode
-    max_node_ff=0
+    min_node_ff=min_node
+    max_node_ff=max_node
   for i in range(min_node-1,max_node):
     for j in range(nelement_r[i]):
       ind=eindex_r[j,i]
@@ -1232,9 +1213,8 @@ def deriv_node_range(xgc,use_ff):
       if ind<deriv_min_node: deriv_min_node=ind
     if (xgc=='xgc1')and(use_ff):
       for idir in range(2):
-        itr=ff_1dp_tr[i,idir]
-        for k in range(3):
-          node=nd[k,itr-1]
+        for node in ff_1dp_nd[:,i,idir]:
+          if node<=0: continue
           if (node>deriv_max_node): deriv_max_node=node
           if (node<deriv_min_node): deriv_min_node=node
           if (node>max_node_ff): max_node_ff=node
@@ -1248,9 +1228,8 @@ def interpE_node_range():
   max_node_tmp=max_node
   for i in range(min_node_tmp-1,max_node_tmp):
     for idir in range(2):
-      itr=ff_hdp_tr[i,idir]
-      for k in range(3):
-        node=nd[k,itr-1]
+      for node in ff_hdp_nd[:,i,idir]:
+        if node<=0: continue
         if (node>max_node): max_node=node
         if (node<min_node): min_node=node
   return
