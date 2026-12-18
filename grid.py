@@ -6,22 +6,34 @@ from mesh_search import read_mesh_search,read_bfield,read_gradient
 from field_following import read_projection
 from potential import perturbing_potential
 
-def read(xgc,use_ff,xgc_dir,Nr,Nz):
+def read(xgc,use_ff,xgc_dir,Nr,Nz,comm=None):
   global rz,guess_xtable,guess_count,guess_list,mapping,\
          guess_min,inv_guess_d,nnode,nd,psix,psi_rz,psi2d,rlin,zlin,R,Z,\
          B,tempi_rows,tempi,f0_smu_max,f0_vp_max,f0_dsmu,f0_dvp,f0_nvp,f0_nmu
-  fname=xgc_dir+'/xgc.mesh.bp'
-  fid=open_bp(fname,'rra')
-  rz=fid.read('rz')
-  psi_rz=np.asarray(fid.read('psi')).reshape(-1)
+  def read_geometry():
+    with open_bp(xgc_dir+'/xgc.mesh.bp') as fid:
+      mesh_rz=fid.read('rz')
+      mesh_psi=np.asarray(fid.read('psi')).reshape(-1)
+      if len(mesh_psi)!=len(mesh_rz):
+        raise ValueError('XGC psi and rz have different node counts')
+      search=read_mesh_search(fid)
+      projections=None
+      if xgc=='xgc1' and use_ff:
+        mesh_nd=search[-1]
+        projections=(read_projection(xgc_dir,fid,'1dp',mesh_nd,len(mesh_rz)),
+                     read_projection(xgc_dir,fid,'hdp',mesh_nd,len(mesh_rz)))
+    return mesh_rz,mesh_psi,search,projections
+
+  if comm is None:
+    rz,psi_rz,search,projections=read_geometry()
+  else:
+    from runtime import on_rank_zero
+    rz,psi_rz,search,projections=on_rank_zero(comm,read_geometry)
   nnode=len(rz)
-  if psi_rz.shape!=(nnode,): raise ValueError('XGC psi and rz have different node counts')
-  guess_min,inv_guess_d,guess_xtable,guess_count,guess_list,mapping,nd=read_mesh_search(fid)
-  if xgc=='xgc1' and use_ff:
+  guess_min,inv_guess_d,guess_xtable,guess_count,guess_list,mapping,nd=search
+  if projections is not None:
     global ff_1dp_nd,ff_1dp_p,ff_1dp_dx,ff_hdp_nd,ff_hdp_p,ff_hdp_dx
-    ff_1dp_nd,ff_1dp_p,ff_1dp_dx=read_projection(xgc_dir,fid,'1dp',nd,nnode)
-    ff_hdp_nd,ff_hdp_p,ff_hdp_dx=read_projection(xgc_dir,fid,'hdp',nd,nnode)
-  fid.close()
+    (ff_1dp_nd,ff_1dp_p,ff_1dp_dx),(ff_hdp_nd,ff_hdp_p,ff_hdp_dx)=projections
 
   fname=xgc_dir+'/xgc.equil.bp'
   fid=open_bp(fname,'rra')
