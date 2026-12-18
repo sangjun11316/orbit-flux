@@ -23,9 +23,9 @@ def dF_in_out(iorb,nsteps_loop):
     if (itr>0):
       for i in range(3):
         node=grid.nd[i,itr-1]
-        Br=grid.B[node-1,0]
-        Bz=grid.B[node-1,1]
-        Bphi=grid.B[node-1,2]
+        Br=grid.B[0,node-1]
+        Bz=grid.B[1,node-1]
+        Bphi=grid.B[2,node-1]
         B=np.sqrt(Br**2+Bz**2+Bphi**2)
         tempi=grid.tempi[node-1]*1.6022E-19
         mu_n=2*mu*B/tempi
@@ -100,9 +100,9 @@ def dF_orb_main(iorb,nsteps_loop,idx,iphi1,iphi2):
     if (itr>0):
       for i in range(3):
         node=grid.nd[i,itr-1]
-        Br=grid.B[node-1,0]
-        Bz=grid.B[node-1,1]
-        Bphi=grid.B[node-1,2]
+        Br=grid.B[0,node-1]
+        Bz=grid.B[1,node-1]
+        Bphi=grid.B[2,node-1]
         B=np.sqrt(Br**2+Bz**2+Bphi**2)
         tempi=grid.tempi[node-1]*1.6022E-19
         mu_n=2*mu*B/tempi
@@ -447,7 +447,7 @@ def copy_data(idx,nsteps_loop,iphi):
   from parameters import xgc,use_ff
   global df0g_gpu,nd_gpu,nb_curl_nb_gpu,curlbr_gpu,curlbz_gpu,curlbphi_gpu,\
          basis_gpu,Er_gpu,Ez_gpu,Ephi_gpu,B_gpu,Ti_gpu,rz_gpu,dFdphi_gpu,dFdpara_gpu
-  B_gpu=cp.array(grid.B,dtype=cp.float64).ravel(order='C')
+  B_gpu=cp.array(grid.B,dtype=cp.float64).ravel(order='F')
   Ti_gpu=cp.array(grid.tempi,dtype=cp.float64)
   rz_gpu=cp.array(grid.rz,dtype=cp.float64).ravel(order='C')
   nd_gpu=cp.array(grid.nd,dtype=cp.int32).ravel(order='C')
