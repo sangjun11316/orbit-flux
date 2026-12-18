@@ -2,7 +2,7 @@ from xgc_io import open_bp, open_step
 import numpy as np
 from math import floor
 from scipy.interpolate import griddata
-from mesh_search import read_mesh_search
+from mesh_search import read_mesh_search,read_bfield,read_gradient
 from field_following import read_projection
 from potential import perturbing_potential
 
@@ -13,8 +13,9 @@ def read(xgc,use_ff,xgc_dir,Nr,Nz):
   fname=xgc_dir+'/xgc.mesh.bp'
   fid=open_bp(fname,'rra')
   rz=fid.read('rz')
-  psi_rz=fid.read('psi')
-  nnode=np.size(psi_rz)
+  psi_rz=np.asarray(fid.read('psi')).reshape(-1)
+  nnode=len(rz)
+  if psi_rz.shape!=(nnode,): raise ValueError('XGC psi and rz have different node counts')
   guess_min,inv_guess_d,guess_xtable,guess_count,guess_list,mapping,nd=read_mesh_search(fid)
   if xgc=='xgc1' and use_ff:
     global ff_1dp_nd,ff_1dp_p,ff_1dp_dx,ff_hdp_nd,ff_hdp_p,ff_hdp_dx
@@ -29,7 +30,7 @@ def read(xgc,use_ff,xgc_dir,Nr,Nz):
 
   fname=xgc_dir+'/xgc.bfield.bp'
   fid=open_bp(fname,'rra')
-  B=fid.read('bfield')
+  B=read_bfield(fid,nnode)
   fid.close()
 
   if xgc=='xgc1':
@@ -42,7 +43,10 @@ def read(xgc,use_ff,xgc_dir,Nr,Nz):
   fname=xgc_dir+'/xgc.f0.mesh.bp'
   fid=open_bp(fname,'rra')
   temperature_name='f0_fg_T_ev' if 'f0_fg_T_ev' in fid.variables else 'f0_T_ev'
-  tempi_rows=np.asarray(fid.read(temperature_name),dtype=float).reshape(-1,nnode)
+  tempi_rows=np.asarray(fid.read(temperature_name),dtype=float)
+  if tempi_rows.ndim==1: tempi_rows=tempi_rows[None,:]
+  if tempi_rows.ndim!=2 or tempi_rows.shape[1]!=nnode:
+    raise ValueError('Velocity-grid temperature dimensions do not match the mesh')
   f0_smu_max=fid.scalar('f0_smu_max')
   f0_vp_max=fid.scalar('f0_vp_max')
   f0_dsmu=fid.scalar('f0_dsmu')
@@ -168,19 +172,8 @@ def grid_deriv_init(xgc_dir):
   global nelement_r,eindex_r,value_r,nelement_z,eindex_z,value_z
   fname=xgc_dir+'/xgc.grad_rz.bp'
   fid=open_bp(fname,'rra')
-  nelement_r=fid.read('nelement_r')
-  eindex_r=fid.read('eindex_r')
-  value_r=fid.read('value_r')
-  nelement_z=fid.read('nelement_z')
-  eindex_z=fid.read('eindex_z')
-  value_z=fid.read('value_z')
-
-  nelement_r=np.transpose(nelement_r)
-  eindex_r=np.transpose(eindex_r)
-  value_r=np.transpose(value_r)
-  nelement_z=np.transpose(nelement_z)
-  eindex_z=np.transpose(eindex_z)
-  value_z=np.transpose(value_z)
+  nelement_r,eindex_r,value_r=read_gradient(fid,'r',nnode)
+  nelement_z,eindex_z,value_z=read_gradient(fid,'z',nnode)
   fid.close()
   return
   
@@ -188,12 +181,15 @@ def additional_Bfield(xgc,xgc_dir,Nr,Nz,itask1,itask2,comm,summation):
   global basis,nb_curl_nb,curlbr,curlbz,curlbphi
   fname=xgc_dir+'/xgc.grad_rz.bp'
   fid=open_bp(fname,'rra')
-  basis=fid.read('basis')
+  basis=np.asarray(fid.read('basis'),dtype=np.int32).reshape(-1)
+  if basis.shape!=(nnode,) or not np.isin(basis,[0,1]).all():
+    raise ValueError('XGC gradient basis does not match the mesh')
   fid.close()
 
   fname=xgc_dir+'/xgc.f0.mesh.bp'
   fid=open_bp(fname,'rra')
-  nb_curl_nb=fid.read('nb_curl_nb')
+  nb_curl_nb=np.asarray(fid.read('nb_curl_nb'),dtype=float).reshape(-1)
+  if nb_curl_nb.shape!=(nnode,): raise ValueError('nb_curl_nb does not match the XGC mesh')
   fid.close()
   
   Br=np.zeros((Nz,Nr),dtype=float)
@@ -495,8 +491,7 @@ def Eturb(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
       Ephi[iphi,min_node-1:max_node,:,0]=(dpot_turb[iphip1,min_node-1:max_node,:]\
                       -dpot_turb[iphim1,min_node-1:max_node,:])/2/dphi/rz_arr
       if nrho>0:
-        rz_arr_rho=np.expand_dims(rz_arr,axis=3)
-        rz_arr_rho=np.tile(rz_arr_rho,(1,1,1,nrho))
+        rz_arr_rho=rz_arr[...,None]
         Ephi[iphi,min_node-1:max_node,:,1:nrho+1]=(dpot_turb_rho[iphip1,min_node-1:max_node,:,:]\
                         -dpot_turb_rho[iphim1,min_node-1:max_node,:,:])/2/dphi/rz_arr_rho
     #interpolate E from interger planes to half-integer planes
@@ -1190,6 +1185,11 @@ def node_range_gpu(tri_psi):
   mempool.free_all_blocks()
   pinned_mempool.free_all_blocks()
   return
+
+def ensure_node_range():
+  global min_node,max_node
+  if max_node<min_node:
+    min_node=max_node=1
 
 def deriv_node_range(xgc,use_ff):
   global deriv_min_node,deriv_max_node

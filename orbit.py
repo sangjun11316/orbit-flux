@@ -28,6 +28,7 @@ def read(orbit_dir,comm):
     =comm.bcast((nmu,nPphi,nH,nt,mu_orb,dt_orb,steps_orb),root=0)
   
   norb=nmu*nPphi*nH
+  if norb<size: raise ValueError('MPI orbit communicator has more ranks than orbits')
   iorb1_list,iorb2_list=partition_orbit(norb,size)
   norb_list=iorb2_list-iorb1_list+1
   iorb1=iorb1_list[rank]

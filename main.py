@@ -1,6 +1,12 @@
 import numpy as np
 from time import time
 from mpi4py import MPI
+import parameters
+from runtime import select_gpu
+
+comm=MPI.COMM_WORLD
+parameters.configure()
+physical_nphi,diagnostic_times=parameters.initialize(comm)
 from parameters import xgc,xgc_dir,orbit_dir,start_gstep,period,nsteps,nloops,split_nphi,\
                        sml_tri_psi_weighting,sml_grad_psitheta,Nr,Nz,gyro_E,use_ff,\
                        diag_collision,diag_turbulence,diag_neutral,diag_source,diag_f0,diag_df0
@@ -9,24 +15,16 @@ import orbit
 import grid
 import main_loop
 
-comm = MPI.COMM_WORLD
 size = comm.Get_size()
 rank = comm.Get_rank()
-if diag_collision or diag_source or diag_neutral:
-  raise ValueError('Collision, source and neutral decomposition requires source-resolved distribution output')
-#test GPU
-try:
-  import cupy
-  use_gpu=True
-  if rank==0: print('Using CuPy for GPU acceleration...')
-except:
-  use_gpu=False
+use_gpu=select_gpu(comm,parameters.gpu_mode)
+if use_gpu and rank==0: print('Using CuPy for GPU acceleration...',flush=True)
 
 if nloops>nsteps:
   if rank==0: print('Warning: nloops>nsteps. Setting nloops=nsteps...')
   nloops=nsteps
 
-if (xgc=='xgc1')and(diag_turbulence)and(split_nphi>1)and(np.mod(size,split_nphi)==0):
+if use_gpu and xgc=='xgc1' and diag_turbulence and 1<split_nphi<=physical_nphi and size%split_nphi==0:
   if rank==0: print('Split communicator into',split_nphi,'plane communicators to accelerate turb calculation.',flush=True)
   turb_split_phi=True
   plane_id=rank%split_nphi
@@ -63,6 +61,7 @@ if use_gpu:
   grid.node_range_gpu(sml_tri_psi_weighting)
 else:
   grid.node_range(sml_tri_psi_weighting)
+grid.ensure_node_range()
 #also determine the range of nodes needed for spatial derivative
 if diag_turbulence:
   if (xgc=='xgc1')and(use_ff): grid.interpE_node_range()
@@ -101,6 +100,7 @@ for idx in (1,5,6):
       grid.node_range_gpu(sml_tri_psi_weighting)
     else:
       grid.node_range(sml_tri_psi_weighting)
+    grid.ensure_node_range()
 
   adios2_write=True
   if (plane_id==0)and(adios2_mpi):
@@ -168,6 +168,7 @@ for idx in (1,5,6):
         #for XGC1 turbulence diagnosis, may need to limit memory usage
         if (xgc=='xgc1')and(idx==1):
           from parameters import nsteps_phi
+          nsteps_phi=min(nsteps_phi,grid.nphi)
         else:
           nsteps_phi=1
         iphi1,iphi2=orbit.simple_partition(comm,grid.nphi,nsteps_phi)
@@ -195,6 +196,11 @@ for idx in (1,5,6):
       else:
         dF_output,displ,count=[None]*3
       if (not adios2_mpi): plane_comm.Gatherv(value,[dF_output,count,displ,MPI.DOUBLE],root=0)
+      if adios2_write:
+        output_step=istep1[iloop]+istep
+        output.write('gstep',np.array(start_gstep+output_step*period))
+        if diagnostic_times[output_step] is not None:
+          output.write('time',np.array(diagnostic_times[output_step]))
       if (adios2_mpi):
         shape=np.array([norb,],dtype=int)
         start=np.array([orbit.iorb1-1,],dtype=int)

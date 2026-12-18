@@ -79,6 +79,9 @@ class BPWriter:
             self.in_step = False
 
     def write_attribute(self, name, value):
+        if not self.in_step:
+            self.stream.begin_step()
+            self.in_step = True
         self.stream.write_attribute(name, value)
 
     def close(self):
