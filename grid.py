@@ -591,7 +591,12 @@ def Eturb_gpu(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
       iphim1=iphi-1;
       if (iphip1>=nphi) iphip1=iphip1-nphi;
       if (iphim1<0) iphim1=iphim1+nphi;
-      if (ff_hdp_nd[inode*2]<=0 || ff_hdp_nd[inode*2+1]<=0) return;
+      if (ff_hdp_nd[inode*2]<=0 || ff_hdp_nd[inode*2+1]<=0){
+        Er[iphi*nnode+inode]=0.;
+        Ez[iphi*nnode+inode]=0.;
+        Ephi[iphi*nnode+inode]=0.;
+        return;
+      }
       p_l[0]=ff_hdp_p[0*nnode*2+inode*2+0];p_r[0]=ff_hdp_p[0*nnode*2+inode*2+1];
       p_l[1]=ff_hdp_p[1*nnode*2+inode*2+0];p_r[1]=ff_hdp_p[1*nnode*2+inode*2+1];
       p_l[2]=ff_hdp_p[2*nnode*2+inode*2+0];p_r[2]=ff_hdp_p[2*nnode*2+inode*2+1];
@@ -1193,8 +1198,8 @@ def ensure_node_range():
 
 def deriv_node_range(xgc,use_ff):
   global deriv_min_node,deriv_max_node
-  deriv_min_node=nnode
-  deriv_max_node=0
+  deriv_min_node=min_node
+  deriv_max_node=max_node
   if (xgc=='xgc1')and(use_ff):
     global min_node_ff,max_node_ff
     min_node_ff=min_node

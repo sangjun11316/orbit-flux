@@ -79,8 +79,21 @@ def initialize(comm):
     require_files(xgc_dir,names)
     require_files(orbit_dir,['orbit.bp'])
     physical=read_units(xgc_dir,mi,qi,sml_dt)
+    import numpy as np
     with open_bp(Path(xgc_dir)/'xgc.mesh.bp') as mesh:
       mesh_nodes=mesh.shape('rz')[0]
+      coordinates=mesh.read('rz')
+    with open_bp(Path(orbit_dir)/'orbit.bp') as orb:
+      if 'reference_rz' in orb.variables:
+        saved=orb.read('reference_rz')
+        if saved.shape!=coordinates.shape or not np.allclose(saved,coordinates,rtol=0,atol=1e-12):
+          raise ValueError('Orbit BP mesh differs from the XGC output mesh')
+      attributes=orb.reader.available_attributes()
+      for name,expected in zip(('mi','qi'),physical[:2]):
+        if name in attributes:
+          recorded=np.asarray(orb.reader.read_attribute(name)).item()
+          if not np.isclose(recorded,expected,rtol=1e-3,atol=0):
+            raise ValueError(f'Orbit BP {name} differs from the requested ion species')
     with open_bp(Path(xgc_dir)/'xgc.f0.mesh.bp') as f0mesh:
       nmu=f0mesh.scalar('f0_nmu')+1
       nvp=2*f0mesh.scalar('f0_nvp')+1

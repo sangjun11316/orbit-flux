@@ -70,6 +70,8 @@ class BPWriter:
             self.stream.begin_step()
             self.in_step = True
         value = np.asarray(value)
+        if value.ndim:
+            value = np.ascontiguousarray(value)
         if shape is None:
             self.stream.write(name, value)
         else:
