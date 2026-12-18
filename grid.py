@@ -4,6 +4,7 @@ from math import floor
 from scipy.interpolate import griddata
 from mesh_search import read_mesh_search
 from field_following import read_projection
+from potential import perturbing_potential
 
 def read(xgc,use_ff,xgc_dir,Nr,Nz):
   global rz,guess_xtable,guess_count,guess_list,mapping,\
@@ -221,46 +222,42 @@ def additional_Bfield(xgc,xgc_dir,Nr,Nz,itask1,itask2,comm,summation):
   return
 
 def read_dpot_orb(orbit_dir,rank):
-  global dpot_orb
-  dpot_orb=np.zeros((nnode))
-  fname=orbit_dir+'/pot0m.txt'
-  fid=open(fname,'r')
-  dum=int(fid.readline(8))
-  if dum!=nnode:
-    if (rank==0): print('Wrong nnode for pot0m.txt. Set dpot_orb=0.',flush=True)
-    return
-  fid.readline(8)
-  for i in range(nnode):
-    value=fid.readline(19)
-    dpot_orb[i]=float(value)
-    fid.readline(1)
-  dum=int(fid.readline(8))
-  if dum!=-1:
-    if (rank==0): print('Wrong file end for pot0m.txt. Set dpot_orb=0.',flush=True)
-    dpot_orb[:]=0.0
-    return
-
-  fid.close()
-  return
+  from parameters import xgc,Eturb_pot0,Eturb_dpot,assume_zero_orbit_potential
+  global reference_pot0,reference_dpot
+  reference_pot0=np.zeros(nnode,dtype=float)
+  reference_dpot=np.zeros(nnode,dtype=float)
+  with open_bp(orbit_dir+'/orbit.bp') as fid:
+    reference_names=('reference_pot0','reference_dpot')
+    if all(name in fid.variables for name in reference_names):
+      reference_pot0=np.asarray(fid.read(reference_names[0]),dtype=float)
+      reference_dpot=np.asarray(fid.read(reference_names[1]),dtype=float)
+      if reference_pot0.shape!=(nnode,) or reference_dpot.shape!=(nnode,):
+        raise ValueError('Orbit reference potential does not match the XGC mesh')
+      if 'reference_rz' in fid.variables:
+        if not np.allclose(fid.read('reference_rz'),rz,rtol=0,atol=1e-12):
+          raise ValueError('Orbit reference coordinates do not match the XGC mesh')
+      return
+  needs_reference=Eturb_pot0 or (xgc=='xgca' and Eturb_dpot)
+  if needs_reference and not assume_zero_orbit_potential:
+    raise ValueError('Orbit BP lacks the reference potential. Regenerate it with ion-orbit or set assume_zero_orbit_potential only for magnetic-only orbits.')
+  if rank==0 and needs_reference:
+    print('Assuming zero reference potential for magnetic-only orbits',flush=True)
 
 def read_dpot_turb(xgc,xgc_dir,start_gstep,nsteps,period):
   from parameters import Eturb_pot0,Eturb_dpot
   global dpot_turb
-  pot0=np.zeros((nphi,nnode),dtype=float)
-  dpot=np.zeros((nphi,nnode),dtype=float)
   dpot_turb=np.zeros((nphi,nnode,nsteps),dtype=float)
+  product='2d' if xgc=='xgca' else '3d'
   for istep in range(nsteps):
     gstep=start_gstep+istep*period
-    product='2d' if xgc=='xgca' else '3d'
     with open_step(xgc_dir,product,gstep,staged_product='3d') as fid:
-      dpot[:,:]=fid.read('dpot')
-      pot0[:,:]=fid.read('pot0')
-    if xgc=='xgc1':#move n=0,m!=0 part to pot0
-      pot0=pot0+np.tile(np.mean(dpot,axis=0),(nphi,1))
-      dpot=dpot-np.tile(np.mean(dpot,axis=0),(nphi,1))
-    dpot_turb[:,:,istep]=float(Eturb_pot0)*pot0+float(Eturb_dpot)*dpot-np.tile(dpot_orb,(nphi,1))
-
-  return
+      pot0=np.asarray(fid.read('pot0'),dtype=float).reshape(-1)
+      dpot=np.asarray(fid.read('dpot'),dtype=float)
+      if dpot.ndim==1: dpot=dpot[None,:]
+      if pot0.shape!=(nnode,) or dpot.shape!=(nphi,nnode):
+        raise ValueError(f'{fid.path}: electric potential and distribution meshes do not match')
+    dpot_turb[:,:,istep]=perturbing_potential(xgc,pot0,dpot,reference_pot0,
+        reference_dpot,Eturb_pot0,Eturb_dpot)
 
 def gyropot(use_gpu,nsteps,itask1,itask2):
   from parameters import nrho,rhomax,ngyro

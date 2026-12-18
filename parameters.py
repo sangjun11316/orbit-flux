@@ -1,6 +1,7 @@
 diag_turbulence=True
 Eturb_pot0=False#include pot0 when calculating Eturb, False by default
-Eturb_dpot=True#include dpot when calculating Eturb, True by default
+Eturb_dpot=True#include nonaxisymmetric perturbations (XGC1) or poloidal perturbations (XGCa)
+assume_zero_orbit_potential=False # only enable for old magnetic-only orbit files
 use_ff=True#should also be true
 gyro_E=True
 ngyro=32
