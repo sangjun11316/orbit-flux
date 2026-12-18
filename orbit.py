@@ -1,18 +1,18 @@
 import numpy as np
 
 def read(orbit_dir,comm):
-  import adios2
+  from xgc_io import open_bp, mpi_io_available
   rank=comm.Get_rank()
   size=comm.Get_size()
   fname=orbit_dir+'/orbit.bp'
   global nmu,nH,nPphi,nt,iorb1,iorb2,\
         steps_orb,dt_orb,mu_orb,R_orb,Z_orb,vp_orb
   if rank==0:
-    fid=adios2.open(fname,'rra')
-    nmu=fid.read('nmu')
-    nPphi=fid.read('nPphi')
-    nH=fid.read('nH')
-    nt=fid.read('nt')
+    fid=open_bp(fname,'rra')
+    nmu=fid.scalar('nmu')
+    nPphi=fid.scalar('nPphi')
+    nH=fid.scalar('nH')
+    nt=fid.scalar('nt')
     norb=nmu*nPphi*nH
     mu_orb=np.zeros((nmu,),dtype=float)
     dt_orb=np.zeros((norb,),dtype=float)
@@ -36,7 +36,7 @@ def read(orbit_dir,comm):
   R_orb=np.zeros((mynorb,nt),dtype=float,order='C')
   Z_orb=np.zeros((mynorb,nt),dtype=float,order='C')
   vp_orb=np.zeros((mynorb,nt),dtype=float,order='C')
-  fid=adios2.open(fname,'rra')
+  fid=open_bp(fname,'rra')
   R_orb[:,:]=fid.read('R_orb',start=[iorb1-1,0],count=[mynorb,nt]) 
   Z_orb[:,:]=fid.read('Z_orb',start=[iorb1-1,0],count=[mynorb,nt]) 
   vp_orb[:,:]=fid.read('vp_orb',start=[iorb1-1,0],count=[mynorb,nt]) 

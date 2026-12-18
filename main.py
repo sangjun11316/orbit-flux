@@ -4,7 +4,7 @@ from mpi4py import MPI
 from parameters import xgc,xgc_dir,orbit_dir,start_gstep,period,nsteps,nloops,split_nphi,\
                        sml_tri_psi_weighting,sml_grad_psitheta,Nr,Nz,gyro_E,use_ff,\
                        diag_collision,diag_turbulence,diag_neutral,diag_source,diag_f0,diag_df0
-import adios2
+from xgc_io import open_bp, mpi_io_available
 import orbit
 import grid
 import main_loop
@@ -40,14 +40,10 @@ else:
 
 if rank==0: print('Reading orbit information...',flush=True)
 orbit.read(orbit_dir,plane_comm)
-#test adios2 mpi
-try:
-  testmpi=adios2.open(orbit_dir+'/orbit.bp','rra',comm)
-  adios2_mpi=True
-  testmpi.close()
-except:
-  if (rank==0): print('Adios2 does not support MPI.',flush=True)
-  adios2_mpi=False
+# Select the MPI I/O path before any collective opens.
+adios2_mpi=mpi_io_available()
+if rank==0 and not adios2_mpi:
+  print('ADIOS2 does not support MPI; gathering to rank zero.',flush=True)
 
 #determine the range of nodes needed
 if rank==0: print('Reading grid information...',flush=True)
@@ -115,9 +111,9 @@ for idx in range(1,7):
 
   adios2_write=True
   if (plane_id==0)and(adios2_mpi):
-    output=adios2.open(orbit_dir+'/orbit_loss_'+source+'.bp','w',plane_comm)
+    output=open_bp(orbit_dir+'/orbit_loss_'+source+'.bp','w',plane_comm)
   elif (rank==0)and(not adios2_mpi):
-    output=adios2.open(orbit_dir+'/orbit_loss_'+source+'.bp','w')
+    output=open_bp(orbit_dir+'/orbit_loss_'+source+'.bp','w')
   else:
     adios2_write=False
   #write a header to output
