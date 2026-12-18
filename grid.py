@@ -2,6 +2,7 @@ import adios2 as ad
 import numpy as np
 from math import floor
 from scipy.interpolate import griddata
+from mesh_search import read_mesh_search
 
 def read(xgc,use_ff,xgc_dir,Nr,Nz):
   global rz,guess_xtable,guess_count,guess_list,mapping,\
@@ -19,20 +20,9 @@ def read(xgc,use_ff,xgc_dir,Nr,Nz):
     ff_hdp_tr=fid.read('ff_hdp_tr')
     ff_hdp_p=fid.read('ff_hdp_p')
     ff_hdp_dx=fid.read('half_per_dx')
-  guess_min_r=fid.read('guess_min_r')
-  guess_min_z=fid.read('guess_min_z')
-  guess_min=np.array([guess_min_r,guess_min_z])
-  inv_d1=fid.read('guess_inv_d1')
-  inv_d2=fid.read('guess_inv_d2')
-  inv_guess_d=np.array([inv_d1,inv_d2])
   psi_rz=fid.read('psi')
   nnode=np.size(psi_rz)
-  guess_xtable=fid.read('guess_xtable')
-  guess_count=fid.read('guess_count')
-  guess_list=fid.read('guess_list')
-  mapping=fid.read('mapping')
-  nd=fid.read('nd_connect_list') # 0-based C-indexing
-  nd+=1                          # 1-based Fortran-indexing
+  guess_min,inv_guess_d,guess_xtable,guess_count,guess_list,mapping,nd=read_mesh_search(fid)
   fid.close()
 
   fname=xgc_dir+'/xgc.equil.bp'
@@ -65,11 +55,6 @@ def read(xgc,use_ff,xgc_dir,Nr,Nz):
   f0_nvp=fid.read('f0_nvp')
   f0_nmu=fid.read('f0_nmu')
   fid.close()
-  #XGC outputs in Fortran order but here the order is different
-  mapping=np.transpose(mapping)
-  guess_xtable=np.transpose(guess_xtable)
-  guess_count=np.transpose(guess_count)
-  nd=np.transpose(nd)
   if (xgc=='xgc1')and(use_ff):
     ff_1dp_tr=np.transpose(ff_1dp_tr)
     ff_1dp_p=np.transpose(ff_1dp_p)
