@@ -7,7 +7,7 @@ from mesh_search import read_mesh_search
 def read(xgc,use_ff,xgc_dir,Nr,Nz):
   global rz,guess_xtable,guess_count,guess_list,mapping,\
          guess_min,inv_guess_d,nnode,nd,psix,psi_rz,psi2d,rlin,zlin,R,Z,\
-         B,tempi,f0_smu_max,f0_vp_max,f0_dsmu,f0_dvp,f0_nvp,f0_nmu
+         B,tempi_rows,tempi,f0_smu_max,f0_vp_max,f0_dsmu,f0_dvp,f0_nvp,f0_nmu
   fname=xgc_dir+'/xgc.mesh.bp'
   fid=open_bp(fname,'rra')
   rz=fid.read('rz')
@@ -44,10 +44,8 @@ def read(xgc,use_ff,xgc_dir,Nr,Nz):
 
   fname=xgc_dir+'/xgc.f0.mesh.bp'
   fid=open_bp(fname,'rra')
-  tempi=fid.read('f0_T_ev')
-  tempi=np.squeeze(tempi)#important for dimension match
-  #for kinetic-electron simulations, choose ion temperature
-  if tempi.ndim>1: tempi=tempi[1,:]
+  temperature_name='f0_fg_T_ev' if 'f0_fg_T_ev' in fid.variables else 'f0_T_ev'
+  tempi_rows=np.asarray(fid.read(temperature_name),dtype=float).reshape(-1,nnode)
   f0_smu_max=fid.scalar('f0_smu_max')
   f0_vp_max=fid.scalar('f0_vp_max')
   f0_dsmu=fid.scalar('f0_dsmu')
@@ -71,164 +69,111 @@ def read(xgc,use_ff,xgc_dir,Nr,Nz):
   psi2d=griddata(rz,psi_rz,(R,Z),method='cubic')
   return
 
+def _f0_shape(fid):
+  shape=fid.shape('i_f')
+  if len(shape)==3: shape=(1,)+shape  # older XGCa output
+  if len(shape)!=4 or shape[1:]!=(f0_nmu+1,nnode,2*f0_nvp+1):
+    raise ValueError(f'{fid.path}: invalid i_f shape {shape} for this XGC velocity grid')
+  return shape
+
+def _f0_slice(fid,first_plane,nplanes,first_node,n_nodes):
+  # Native [phi,mu,node,vp] -> legacy kernel [vp,node,mu,phi].
+  if len(fid.shape('i_f'))==3:
+    if first_plane!=0 or nplanes!=1:
+      raise ValueError('An axisymmetric distribution has only one plane')
+    data=fid.read('i_f',start=[0,first_node-1,0],count=[nmu,n_nodes,nvp])[None,...]
+  else:
+    data=fid.read('i_f',start=[first_plane,0,first_node-1,0],count=[nplanes,nmu,n_nodes,nvp])
+  return np.asarray(data,dtype=float).transpose(3,2,1,0)
+
+def _select_ion_temperature(fid):
+  global tempi
+  # The temperature table is in compact dynamic-f0 species order.
+  ion_index=1 if 'e_f' in fid.variables else 0
+  if ion_index>=len(tempi_rows):
+    raise ValueError('Cannot find the main-ion temperature in xgc.f0.mesh.bp')
+  tempi=tempi_rows[ion_index]
+  if not np.isfinite(tempi).all() or np.any(tempi<=0):
+    raise ValueError('Main-ion velocity-grid temperature must be positive and finite')
+
 def readf0(xgc,xgc_dir,idx,start_gstep,nsteps,period):
   global df0g,nphi,nmu,nvp
-  if (idx==1)or(idx==5)or(idx==6):
-    sname='f0'
-    if (xgc=='xgc1')and((idx==5)or(idx==6)): sname='avgf0'
-    dname='i_f'
-  if (idx==2):
-    sname='collision'
-    dname='i_df0g'
-  if (idx==3):
-    sname='source'
-    dname='i_df0g'
-  if (idx==4):
-    sname='neutral'
-    dname='i_df0g'
+  if idx not in (1,5,6):
+    raise ValueError('Native XGC output supports turbulence, f0 and df0 diagnostics')
+  n_node=max_node-min_node+1
+  if n_node<=0:
+    raise ValueError('No valid mesh nodes were found along the orbits')
+  nmu=f0_nmu+1
+  nvp=2*f0_nvp+1
+  resolved=(xgc=='xgc1' and idx==1)
+  physical_nphi=None
   for istep in range(nsteps):
     gstep=start_gstep+istep*period
-    fname=xgc_dir+'/xgc.orbit.'+sname+'.'+'{:0>5d}'.format(gstep)+'.bp'
-    fid=open_bp(fname,'rra')
-    nmu=fid.read('mudata')
-    nvp=fid.read('vpdata')
-    if (xgc=='xgc1')and(idx==1):
-      #for XGC1 turbulence diagnosis, only need to know nphi at this moment
-      nphi=fid.read('nphi')
-      fid.close()
-      break
-    else:
-      nphi=1
-    #read distribution function for non-XGC1-turbulence diagnostics
-    #nphi always equals one here
-    n_node=max_node-min_node+1
-    if xgc=='xgca':
-      tmp=fid.read(dname,start=[0,0,min_node-1,0],count=[nphi,nmu,n_node,nvp]) 
-    elif xgc=='xgc1':
-      tmp=fid.read(dname,start=[0,0,min_node-1,0],count=[nphi,nmu,n_node,nvp])
-    tmp=np.transpose(tmp)#[vp,node,mu] order as in Fortran XGC
-    if istep==0: df0g=np.zeros((nvp,n_node,nmu,nphi,nsteps),dtype=float)
-    df0g[:,:,:,:,istep]=tmp
-    fid.close()
-  #end for istep
-  return
+    with open_step(xgc_dir,'f0',gstep) as fid:
+      shape=_f0_shape(fid)
+      _select_ion_temperature(fid)
+      if physical_nphi is None:
+        physical_nphi=shape[0]
+        if xgc=='xgca' and physical_nphi!=1:
+          raise ValueError('Expected one distribution plane for XGCa')
+        nphi=physical_nphi if resolved else 1
+        if not resolved:
+          df0g=np.zeros((nvp,n_node,nmu,1,nsteps),dtype=float)
+      elif shape[0]!=physical_nphi:
+        raise ValueError(f'{fid.path}: toroidal plane count changed')
+      if resolved:
+        continue  # read only the required planes later
+      # Accumulate one plane at a time; the result has a singleton phi axis.
+      for iphi in range(physical_nphi):
+        df0g[:,:,:,:,istep]+=_f0_slice(fid,iphi,1,min_node,n_node)
+      df0g[:,:,:,:,istep]/=physical_nphi
+
+def _f0_ranges(use_ff):
+  ranges=[(min_node,max_node-min_node+1)]
+  if use_ff:
+    ranges.extend([(min_node_ff,min_node-min_node_ff),
+                   (max_node+1,max_node_ff-max_node)])
+  return ranges
+
+def _allocate_f0(ranges,nplanes,nsteps):
+  global df0g,df0g_low,df0g_high
+  arrays=[np.zeros((nvp,count,nmu,nplanes,nsteps),dtype=float) for _,count in ranges]
+  df0g=arrays[0]
+  if len(arrays)>1:
+    df0g_low,df0g_high=arrays[1:]
+  return arrays
 
 def readf0_xgc1_turb(iphi,iphi1,xgc_dir,start_gstep,nsteps,period,use_ff):
-  #read f0 at a single plane, for GPU calculation.
-  global df0g
-  iphip1=(iphi+1)%nphi
-  iphim1=(iphi-1)%nphi
-  iphi_list=np.array([iphim1,iphi,iphip1])
-  n_node=max_node-min_node+1
-  if iphi==iphi1: df0g=np.zeros((nvp,n_node,nmu,3,nsteps),dtype=float)
-  if use_ff:
-    #read additional data if we need field-line following F_i
-    global df0g_high,df0g_low
-    n_node_low=min_node-min_node_ff
-    n_node_high=max_node_ff-max_node
-    if iphi==iphi1:
-      df0g_low=np.zeros((nvp,n_node_low,nmu,3,nsteps),dtype=float)
-      df0g_high=np.zeros((nvp,n_node_high,nmu,3,nsteps),dtype=float)
+  # GPU: retain a sliding window of left, current and right planes.
+  ranges=_f0_ranges(use_ff)
+  first=(iphi==iphi1)
+  arrays=_allocate_f0(ranges,3,nsteps) if first else [df0g]
+  if not first and use_ff: arrays.extend([df0g_low,df0g_high])
+  planes=[(iphi-1)%nphi,iphi,(iphi+1)%nphi]
   for istep in range(nsteps):
-    gstep=start_gstep+istep*period
-    fname=xgc_dir+'/xgc.orbit.'+'f0'+'.'+'{:0>5d}'.format(gstep)+'.bp'
-    fid=open_bp(fname,'rra')
-    if iphi==iphi1:
-      for ind in range(3):
-        iphi_local=iphi_list[ind]
-        tmp=fid.read('i_f',start=[iphi_local,0,min_node-1,0],count=[1,nmu,n_node,nvp])
-        tmp=np.transpose(tmp)
-        df0g[:,:,:,ind,istep]=np.squeeze(tmp)
-        if (use_ff)and(min_node_ff<min_node):
-          tmp=fid.read('i_f',start=[iphi_local,0,min_node_ff-1,0],count=[1,nmu,n_node_low,nvp])
-          tmp=np.transpose(tmp)
-          df0g_low[:,:,:,ind,istep]=tmp[:,:,:,0]
-        if (use_ff)and(max_node_ff>max_node):
-          tmp=fid.read('i_f',start=[iphi_local,0,max_node,0],count=[1,nmu,n_node_high,nvp])
-          tmp=np.transpose(tmp)
-          df0g_high[:,:,:,ind,istep]=tmp[:,:,:,0]
-    else:
-      #shift index, and then read a new right plane
-      df0g[:,:,:,0,istep]=df0g[:,:,:,1,istep]
-      df0g[:,:,:,1,istep]=df0g[:,:,:,2,istep]
-      tmp=fid.read('i_f',start=[iphip1,0,min_node-1,0],count=[1,nmu,n_node,nvp])
-      tmp=np.transpose(tmp)
-      df0g[:,:,:,2,istep]=np.squeeze(tmp)
-      if (use_ff)and(min_node_ff<min_node):
-        df0g_low[:,:,:,0,istep]=df0g_low[:,:,:,1,istep]
-        df0g_low[:,:,:,1,istep]=df0g_low[:,:,:,2,istep]
-        tmp=fid.read('i_f',start=[iphip1,0,min_node_ff-1,0],count=[1,nmu,n_node_low,nvp])
-        tmp=np.transpose(tmp)
-        df0g_low[:,:,:,2,istep]=tmp[:,:,:,0]
-      if (use_ff)and(max_node_ff>max_node):
-        df0g_high[:,:,:,0,istep]=df0g_high[:,:,:,1,istep]
-        df0g_high[:,:,:,1,istep]=df0g_high[:,:,:,2,istep]
-        tmp=fid.read('i_f',start=[iphip1,0,max_node,0],count=[1,nmu,n_node_high,nvp])
-        tmp=np.transpose(tmp)
-        df0g_high[:,:,:,2,istep]=tmp[:,:,:,0]
-    #end if iphi==0
-    fid.close()
-  #end for istep
-  return
+    with open_step(xgc_dir,'f0',start_gstep+istep*period) as fid:
+      for array,(node,count) in zip(arrays,ranges):
+        if count==0: continue
+        if not first:
+          array[:,:,:,0,istep]=array[:,:,:,1,istep]
+          array[:,:,:,1,istep]=array[:,:,:,2,istep]
+        for j in (range(3) if first else (2,)):
+          array[:,:,:,j:j+1,istep]=_f0_slice(fid,planes[j],1,node,count)
 
 def readf0_xgc1_turb2(iphi1,iphi2,xgc_dir,start_gstep,nsteps,period,use_ff):
-  #read f0 from plane iphi1 to iphi2, for CPU calculations. In order to
-  #calculate the toroidal derivative, need two additional planes iphi1-1
-  #and iphi2+1 (not needed when iphi1=0 and iphi2=nphi-1).
-  global df0g
-  iphim1=(iphi1-1)%nphi
-  iphip1=(iphi2+1)%nphi
-  n_node=max_node-min_node+1
-  if (iphi1==0)and(iphi2==nphi-1):
-    mynphi=iphi2-iphi1+1
-  else:
-    mynphi=iphi2-iphi1+3
-  df0g=np.zeros((nvp,n_node,nmu,mynphi,nsteps),dtype=float)
-  if use_ff:
-    global df0g_high,df0g_low
-    n_node_low=min_node-min_node_ff
-    n_node_high=max_node_ff-max_node
-    df0g_low=np.zeros((nvp,n_node_low,nmu,mynphi,nsteps),dtype=float)
-    df0g_high=np.zeros((nvp,n_node_high,nmu,mynphi,nsteps),dtype=float)
+  # CPU: central planes followed by the right and left periodic halo.
+  ranges=_f0_ranges(use_ff)
+  central=iphi2-iphi1+1
+  full=(iphi1==0 and iphi2==nphi-1)
+  arrays=_allocate_f0(ranges,central if full else central+2,nsteps)
   for istep in range(nsteps):
-    gstep=start_gstep+istep*period
-    fname=xgc_dir+'/xgc.orbit.'+'f0'+'.'+'{:0>5d}'.format(gstep)+'.bp'
-    fid=open_bp(fname,'rra')
-    tmp=fid.read('i_f',start=[iphi1,0,min_node-1,0],count=[iphi2-iphi1+1,nmu,n_node,nvp])
-    tmp=np.transpose(tmp)
-    df0g[:,:,:,0:iphi2-iphi1+1,istep]=tmp
-    if (use_ff)and(min_node_ff<min_node):
-      tmp=fid.read('i_f',start=[iphi1,0,min_node_ff-1,0],count=[iphi2-iphi1+1,nmu,n_node_low,nvp])
-      tmp=np.transpose(tmp)
-      df0g_low[:,:,:,0:iphi2-iphi1+1,istep]=tmp
-    if (use_ff)and(max_node_ff>max_node):
-      tmp=fid.read('i_f',start=[iphi1,0,max_node,0],count=[iphi2-iphi1+1,nmu,n_node_high,nvp])
-      tmp=np.transpose(tmp)
-      df0g_high[:,:,:,0:iphi2-iphi1+1,istep]=tmp
-    if (iphi1!=0)or(iphi2!=nphi-1):
-      tmp=fid.read('i_f',start=[iphip1,0,min_node-1,0],count=[1,nmu,n_node,nvp])
-      tmp=np.transpose(tmp)
-      df0g[:,:,:,iphi2-iphi1+1,istep]=np.squeeze(tmp)
-      tmp=fid.read('i_f',start=[iphim1,0,min_node-1,0],count=[1,nmu,n_node,nvp])
-      tmp=np.transpose(tmp)
-      df0g[:,:,:,iphi2-iphi1+2,istep]=np.squeeze(tmp)
-      if (use_ff)and(min_node_ff<min_node):
-        tmp=fid.read('i_f',start=[iphip1,0,min_node_ff-1,0],count=[1,nmu,n_node_low,nvp])
-        tmp=np.transpose(tmp)
-        df0g_low[:,:,:,iphi2-iphi1+1,istep]=np.squeeze(tmp)
-        tmp=fid.read('i_f',start=[iphim1,0,min_node_ff-1,0],count=[1,nmu,n_node_low,nvp])
-        tmp=np.transpose(tmp)
-        df0g_low[:,:,:,iphi2-iphi1+2,istep]=np.squeeze(tmp)
-      if (use_ff)and(max_node_ff>max_node):
-        tmp=fid.read('i_f',start=[iphip1,0,max_node,0],count=[1,nmu,n_node_high,nvp])
-        tmp=np.transpose(tmp)
-        df0g_high[:,:,:,iphi2-iphi1+1,istep]=np.squeeze(tmp)
-        tmp=fid.read('i_f',start=[iphim1,0,max_node,0],count=[1,nmu,n_node_high,nvp])
-        tmp=np.transpose(tmp)
-        df0g_high[:,:,:,iphi2-iphi1+2,istep]=np.squeeze(tmp)
-    fid.close()
-  #end for istep
-  return
+    with open_step(xgc_dir,'f0',start_gstep+istep*period) as fid:
+      for array,(node,count) in zip(arrays,ranges):
+        if count==0: continue
+        array[:,:,:,:central,istep]=_f0_slice(fid,iphi1,central,node,count)
+        if not full:
+          array[:,:,:,central:central+1,istep]=_f0_slice(fid,(iphi2+1)%nphi,1,node,count)
+          array[:,:,:,central+1:central+2,istep]=_f0_slice(fid,(iphi1-1)%nphi,1,node,count)
 
 def grid_deriv_init(xgc_dir):
   global nelement_r,eindex_r,value_r,nelement_z,eindex_z,value_z

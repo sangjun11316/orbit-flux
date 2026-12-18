@@ -12,6 +12,8 @@ import main_loop
 comm = MPI.COMM_WORLD
 size = comm.Get_size()
 rank = comm.Get_rank()
+if diag_collision or diag_source or diag_neutral:
+  raise ValueError('Collision, source and neutral decomposition requires source-resolved distribution output')
 #test GPU
 try:
   import cupy
@@ -73,19 +75,10 @@ if rank==0: print('Preparing orbit locations took',(t_end-t_beg)/60.,'minutes',f
 #memory usage when doing all time steps together
 istep1,istep2=orbit.simple_partition(comm,nsteps,nloops)
 #index loop starts here
-for idx in range(1,7):
+for idx in (1,5,6):
   if (idx==1):
     source='turbulence'
     if not(diag_turbulence): continue
-  if (idx==2):
-    source='collision'
-    if not(diag_collision): continue
-  if (idx==3):
-    source='source'
-    if not(diag_source): continue
-  if (idx==4):
-    source='neutral'
-    if not(diag_neutral): continue
   if (idx==5):
     source='f0'
     if not(diag_f0): continue
