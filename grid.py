@@ -43,6 +43,8 @@ def read(xgc,use_ff,xgc_dir,Nr,Nz):
   fname=xgc_dir+'/xgc.bfield.bp'
   fid=ad.open(fname,'rra')
   B=fid.read('bfield')
+  # B=np.transpose(B)
+  B = np.ascontiguousarray(B.T) 
   fid.close()
 
   if xgc=='xgc1':
@@ -280,9 +282,9 @@ def additional_Bfield(xgc,xgc_dir,Nr,Nz,itask1,itask2,comm,summation):
   Br=np.zeros((Nz,Nr),dtype=float)
   Bz=np.zeros((Nz,Nr),dtype=float)
   Bphi=np.zeros((Nz,Nr),dtype=float)
-  if (itask1<=0)and(0<=itask2): Br=griddata(rz,B[0,:],(R,Z),method='cubic')
-  if (itask1<=1)and(1<=itask2): Bz=griddata(rz,B[1,:],(R,Z),method='cubic')
-  if (itask1<=2)and(2<=itask2): Bphi=griddata(rz,B[2,:],(R,Z),method='cubic')
+  if (itask1<=0)and(0<=itask2): Br=griddata(rz,B[:,0],(R,Z),method='cubic')
+  if (itask1<=1)and(1<=itask2): Bz=griddata(rz,B[:,1],(R,Z),method='cubic')
+  if (itask1<=2)and(2<=itask2): Bphi=griddata(rz,B[:,2],(R,Z),method='cubic')
   Br=comm.allreduce(Br,op=summation)
   Bz=comm.allreduce(Bz,op=summation)
   Bphi=comm.allreduce(Bphi,op=summation)
@@ -498,7 +500,7 @@ def Eturb(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
       if (basis[i]==0)and(psi_only): Ez[:,i,:,:]=0
   if (xgc=='xgc1')and(use_ff):
     for i in range(min_node-1,max_node):
-      Bphi=B[2,i]
+      Bphi=B[i,2]
       if Bphi>0:
         sgn=+1
       else:
@@ -562,9 +564,9 @@ def Eturb(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
       Ez[iphi,:,:,:]=Ez_l[iphim1,:,:,:]+Ez_r[iphip1,:,:,:]
       Ephi[iphi,:,:,:]=Ephi_l[iphim1,:,:,:]+Ephi_r[iphip1,:,:,:]
     for i in range(min_node-1,max_node):
-      Br=B[0,i]
-      Bz=B[1,i]
-      Bphi=B[2,i]
+      Br=B[i,0]
+      Bz=B[i,1]
+      Bphi=B[i,2]
       Bmag=np.sqrt(Br**2+Bz**2+Bphi**2)
       Bpol=np.sqrt(Br**2+Bz**2)
       #from Epara to Ephi
@@ -767,7 +769,7 @@ def Eturb_gpu(xgc,use_ff,gyro_E,nsteps,grad_psitheta,psi_only):
   value_z_gpu=cp.array(value_z,dtype=cp.float64).ravel(order='C')
   basis_gpu=cp.array(basis,dtype=cp.int32)
   if (xgc=='xgc1')and(use_ff):
-    B_gpu=cp.array(B,dtype=cp.float64).ravel(order='F')
+    B_gpu=cp.array(B,dtype=cp.float64).ravel(order='C')
     nd_gpu=cp.array(nd,dtype=cp.int32).ravel(order='C')
     ff_1dp_tr_gpu=cp.array(ff_1dp_tr,dtype=cp.int32).ravel(order='C')
     ff_1dp_p_gpu=cp.array(ff_1dp_p,dtype=cp.float64).ravel(order='C')
@@ -948,7 +950,7 @@ def gradParF_ff(node,imu,ivp,nsteps,wmu,wvp,iphi1,iphi2):
   else:
     mynphi2=iphi2-iphi1+3
   gradParF=np.zeros((mynphi,nsteps))
-  if B[2,node-1]>0:
+  if B[node-1,2]>0:
     sgn=+1
   else:
     sgn=-1
