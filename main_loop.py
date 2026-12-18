@@ -301,25 +301,19 @@ def dF_orb_main_gpu(iorb1,iorb2,nsteps_loop,idx):
             wrho[0]=1.0;
             wrho[1]=0.0;
           }
-          E[2]=wrho[0]*Ephi[(node-1)*nsteps_loop*(nrho+1)+istep*(nrho+1)+irho0]\
-              +wrho[1]*Ephi[(node-1)*nsteps_loop*(nrho+1)+istep*(nrho+1)+irho1];
+          // Interpolate both radius bins in the stored basis before rotating.
+          const int offset=((node-1)*nsteps_loop+istep)*(nrho+1);
+          const int lo=offset+irho0, hi=offset+irho1;
+          const double e0=wrho[0]*Er[lo]+wrho[1]*Er[hi];
+          const double e1=wrho[0]*Ez[lo]+wrho[1]*Ez[hi];
+          E[2]=wrho[0]*Ephi[lo]+wrho[1]*Ephi[hi];
           if (basis[node-1]==1){
-            E[0]=wrho[0]*Er[(node-1)*nsteps_loop*(nrho+1)+istep*(nrho+1)+irho0];
-                +wrho[1]*Er[(node-1)*nsteps_loop*(nrho+1)+istep*(nrho+1)+irho1];
-            E[1]=wrho[0]*Ez[(node-1)*nsteps_loop*(nrho+1)+istep*(nrho+1)+irho0];
-                +wrho[1]*Ez[(node-1)*nsteps_loop*(nrho+1)+istep*(nrho+1)+irho1];
-          }
-          else{
-            E[0]=wrho[0]*(Er[(node-1)*nsteps_loop*(nrho+1)+istep*(nrho+1)+irho0]*Bz\
-                         +Ez[(node-1)*nsteps_loop*(nrho+1)+istep*(nrho+1)+irho0]*Br)\
-                +wrho[1]*(Er[(node-1)*nsteps_loop*(nrho+1)+istep*(nrho+1)+irho1]*Bz\
-                         +Ez[(node-1)*nsteps_loop*(nrho+1)+istep*(nrho+1)+irho1]*Br);
-            E[0]=E[0]/sqrt(Br*Br+Bz*Bz);
-            E[1]=wrho[0]*(-Er[(node-1)*nsteps_loop*(nrho+1)+istep*(nrho+1)+irho0]*Br\
-                          +Ez[(node-1)*nsteps_loop*(nrho+1)+istep*(nrho+1)+irho0]*Bz)\
-                +wrho[1]*(-Er[(node-1)*nsteps_loop*(nrho+1)+istep*(nrho+1)+irho1]*Br\
-                          +Ez[(node-1)*nsteps_loop*(nrho+1)+istep*(nrho+1)+irho1]*Bz);
-            E[1]=E[1]/sqrt(Br*Br+Bz*Bz);
+            E[0]=e0;
+            E[1]=e1;
+          }else{
+            const double bpol=sqrt(Br*Br+Bz*Bz);
+            E[0]=(e0*Bz+e1*Br)/bpol;
+            E[1]=(-e0*Br+e1*Bz)/bpol;
           }
         dxdt[0]=dxdt[0]+p[k]*D*(Bz*E[2]-Bphi*E[1])/(Bmag*Bmag);
         dxdt[1]=dxdt[1]+p[k]*D*(Bphi*E[0]-Br*E[2])/(Bmag*Bmag);
