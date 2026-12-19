@@ -62,6 +62,19 @@ For flux-aligned gradient rows (`basis=0`), the conversion to R and Z uses
 psi when the poloidal field is reversed. Cylindrical rows (`basis=1`) use
 the original derivatives directly.
 
+## Time batches and progress
+
+`nsteps` selects the number of XGC diagnostic snapshots, spaced by
+`period` global steps starting at `start_gstep`. `nloops` divides
+those snapshots into time batches to limit memory use. For example,
+`nloops=nsteps` processes one snapshot at a time; `nloops=1` processes
+all requested snapshots together. A value larger than `nsteps` is
+automatically reduced to `nsteps`.
+
+For each enabled diagnostic, the log reports its position in the
+diagnostic sequence, batch number, exact global step or step range,
+and the number and percentage of snapshots completed.
+
 ## Orbit coverage
 
 Rank zero reports mesh coverage once per run. It counts active paths (at

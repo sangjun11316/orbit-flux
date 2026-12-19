@@ -78,16 +78,12 @@ if rank==0: print('Preparing orbit locations took',(t_end-t_beg)/60.,'minutes',f
 #memory usage when doing all time steps together
 istep1,istep2=orbit.simple_partition(comm,nsteps,nloops)
 #index loop starts here
-for idx in (1,5,6):
-  if (idx==1):
-    source='turbulence'
-    if not(diag_turbulence): continue
-  if (idx==5):
-    source='f0'
-    if not(diag_f0): continue
-  if (idx==6):
-    source='df0'
-    if not(diag_df0): continue
+diagnostics=[(idx,source) for idx,source,enabled in (
+  (1,'turbulence',diag_turbulence),(5,'f0',diag_f0),(6,'df0',diag_df0)) if enabled]
+for idiag,(idx,source) in enumerate(diagnostics,1):
+  if rank==0:
+    print(f"Starting diagnostic {idiag}/{len(diagnostics)}: {source}, "
+          f"{nsteps} snapshots in {nloops} time batches",flush=True)
   if (turb_split_phi)and(idx>1):
     if rank==0: print('Use single plane communicator for non xgc1 turb calculation.',flush=True)
     turb_split_phi=False
@@ -128,8 +124,13 @@ for idx in (1,5,6):
   for iloop in range(nloops):
     nsteps_loop=istep2[iloop]-istep1[iloop]+1
     start_gstep_loop=start_gstep+istep1[iloop]*period
+    end_gstep_loop=start_gstep_loop+(nsteps_loop-1)*period
+    step_label=(f"gstep={start_gstep_loop}" if nsteps_loop==1 else
+                f"gsteps={start_gstep_loop}..{end_gstep_loop} (period={period})")
     t_beg=time()
-    if(rank==0): print('Calculating',source+' flux, iloop=',iloop,flush=True)
+    if rank==0:
+      print(f"Calculating {source} flux, batch {iloop+1}/{nloops}, {step_label}, "
+            f"{istep1[iloop]}/{nsteps} snapshots completed",flush=True)
     grid.readf0(xgc,xgc_dir,idx,start_gstep_loop,nsteps_loop,period)
     #prepare turbulence electric field
     if idx==1:
@@ -223,7 +224,11 @@ for idx in (1,5,6):
         count=np.array([norb,],dtype=int)
         output.write('dF_orb',dF_output,shape,start,count,end_step=True)
     t_end=time()
-    if rank==0: print(source,'flux, iloop=',iloop,'finished in',(t_end-t_beg)/60.,'minutes',flush=True)
+    if rank==0:
+      completed=istep2[iloop]+1
+      print(f"{source} flux: batch {iloop+1}/{nloops} finished, {step_label}, "
+            f"{completed}/{nsteps} snapshots ({100.*completed/nsteps:.1f}%) in "
+            f"{(t_end-t_beg)/60.:.2f} min",flush=True)
   #end for iloop
   if adios2_write: output.close()
   # Each plane contributes its own terms, but the final flux is replicated.
@@ -232,5 +237,6 @@ for idx in (1,5,6):
   if rank==0:
     print(f'{source}: {zeroed} NaN integration terms replaced with zero, '
           f'{nonfinite} nonfinite orbit/step outputs.',flush=True)
+    print(f"Completed diagnostic {idiag}/{len(diagnostics)}: {source}",flush=True)
 comm.barrier()
 #end for idx
