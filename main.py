@@ -1,11 +1,10 @@
 import numpy as np
 from time import time
 from mpi4py import MPI
-import parameters
-from runtime import select_gpu
+from runtime import load_parameters,select_gpu
 
 comm=MPI.COMM_WORLD
-parameters.configure()
+parameters=load_parameters(comm)
 physical_nphi,diagnostic_times=parameters.initialize(comm)
 from parameters import xgc,xgc_dir,orbit_dir,start_gstep,period,nsteps,nloops,split_nphi,\
                        sml_tri_psi_weighting,sml_grad_psitheta,Nr,Nz,gyro_E,use_ff,\

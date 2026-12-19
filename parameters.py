@@ -1,3 +1,4 @@
+# Example configuration. Copy this file into your case directory and pass its path to main.py.
 diag_turbulence=True
 Eturb_pot0=False#include pot0 when calculating Eturb, False by default
 Eturb_dpot=True#include nonaxisymmetric perturbations (XGC1) or poloidal perturbations (XGCa)

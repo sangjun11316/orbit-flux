@@ -24,15 +24,20 @@ reading. The turbulence calculation uses the native toroidal planes and
 field-following weights. The velocity-grid temperature defaults to
 `f0_fg_T_ev` when available.
 
-Edit `parameters.py` or use the command line. A first check should calculate
-the endpoint df0 flux.
+Copy the repository's example `parameters.py` into your case directory and
+edit it. Command-line options can override the selected file. A first check
+should calculate the endpoint df0 flux.
 
 ```bash
-srun python /path/to/orbit-flux/main.py --xgc xgc1 \
+srun python /path/to/orbit-flux/main.py ./parameters.py --xgc xgc1 \
   --xgc-dir /path/to/xgc-run --orbit-dir /path/to/orbits \
   --start-gstep 100 --period 100 --nsteps 60 \
   --no-diag-turbulence --diag-df0 --gpu-mode gpu
 ```
+
+The parameter file is a required first argument (relative or absolute path).
+A missing file aborts startup. The repository example is never selected
+automatically, and no `PYTHONPATH` changes are needed.
 
 For the turbulent flux use `--diag-turbulence`. By default, XGC1 uses
 the field-following operators and gyroaverages the perturbing potential.
